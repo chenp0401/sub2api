@@ -269,3 +269,49 @@ func TestSyncTappoVM2APIWindowsExpiresStaleFiveHourWindow(t *testing.T) {
 		t.Fatalf("expected no-op on second sync, got calls=%+v", fake.calls)
 	}
 }
+
+func TestLoadTappoWindowSyncConfigTargets(t *testing.T) {
+	t.Setenv(tappoWindowSyncEnabledEnv, "true")
+	t.Setenv(tappoWindowSyncBaseURLEnv, "http://100.107.20.95:8787/")
+	t.Setenv(tappoWindowSyncAPIKeyEnv, "test-key")
+	t.Setenv(tappoWindowSyncVMIDEnv, "vm-01")
+	t.Setenv(tappoWindowSyncGroupIDsEnv, "5")
+	t.Setenv(tappoWindowSyncExtraTargetsEnv, "vm-09:7")
+
+	cfg, ok := loadTappoWindowSyncConfig()
+	if !ok {
+		t.Fatalf("expected config to load")
+	}
+	if cfg.BaseURL != "http://100.107.20.95:8787" || cfg.APIKey != "test-key" {
+		t.Fatalf("unexpected base config: base=%q key_len=%d", cfg.BaseURL, len(cfg.APIKey))
+	}
+	if len(cfg.Targets) != 2 {
+		t.Fatalf("expected 2 targets, got %+v", cfg.Targets)
+	}
+	if cfg.Targets[0].VMID != "vm-01" || !slices.Equal(cfg.Targets[0].GroupIDs, []int64{5}) {
+		t.Fatalf("unexpected first target: %+v", cfg.Targets[0])
+	}
+	if cfg.Targets[1].VMID != "vm-09" || !slices.Equal(cfg.Targets[1].GroupIDs, []int64{7}) {
+		t.Fatalf("unexpected second target: %+v", cfg.Targets[1])
+	}
+}
+
+func TestLoadTappoWindowSyncConfigExtraTargetsMergeAndMalformed(t *testing.T) {
+	t.Setenv(tappoWindowSyncEnabledEnv, "true")
+	t.Setenv(tappoWindowSyncBaseURLEnv, "http://127.0.0.1:8787")
+	t.Setenv(tappoWindowSyncAPIKeyEnv, "test-key")
+	t.Setenv(tappoWindowSyncVMIDEnv, "vm-01")
+	t.Setenv(tappoWindowSyncGroupIDsEnv, "5")
+	t.Setenv(tappoWindowSyncExtraTargetsEnv, "vm-09:7,bad-entry,vm-09:8")
+
+	cfg, ok := loadTappoWindowSyncConfig()
+	if !ok {
+		t.Fatalf("expected config to load")
+	}
+	if len(cfg.Targets) != 2 {
+		t.Fatalf("expected malformed entries ignored and same VM merged, got %+v", cfg.Targets)
+	}
+	if cfg.Targets[1].VMID != "vm-09" || !slices.Equal(cfg.Targets[1].GroupIDs, []int64{7, 8}) {
+		t.Fatalf("unexpected merged target: %+v", cfg.Targets[1])
+	}
+}

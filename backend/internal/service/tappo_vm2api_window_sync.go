@@ -55,12 +55,13 @@ const (
 )
 
 const (
-	tappoWindowSyncEnabledEnv  = "TAPPO_VM2API_WINDOW_SYNC_ENABLED"
-	tappoWindowSyncBaseURLEnv  = "TAPPO_VM2API_WINDOW_SYNC_BASE_URL"
-	tappoWindowSyncAPIKeyEnv   = "TAPPO_VM2API_WINDOW_SYNC_API_KEY"
-	tappoWindowSyncVMIDEnv     = "TAPPO_VM2API_WINDOW_SYNC_VM_ID"
-	tappoWindowSyncGroupIDsEnv = "TAPPO_VM2API_WINDOW_SYNC_GROUP_IDS"
-	tappoWindowSyncIntervalEnv = "TAPPO_VM2API_WINDOW_SYNC_INTERVAL_SECONDS"
+	tappoWindowSyncEnabledEnv      = "TAPPO_VM2API_WINDOW_SYNC_ENABLED"
+	tappoWindowSyncBaseURLEnv      = "TAPPO_VM2API_WINDOW_SYNC_BASE_URL"
+	tappoWindowSyncAPIKeyEnv       = "TAPPO_VM2API_WINDOW_SYNC_API_KEY"
+	tappoWindowSyncVMIDEnv         = "TAPPO_VM2API_WINDOW_SYNC_VM_ID"
+	tappoWindowSyncGroupIDsEnv     = "TAPPO_VM2API_WINDOW_SYNC_GROUP_IDS"
+	tappoWindowSyncExtraTargetsEnv = "TAPPO_VM2API_WINDOW_SYNC_EXTRA_TARGETS"
+	tappoWindowSyncIntervalEnv     = "TAPPO_VM2API_WINDOW_SYNC_INTERVAL_SECONDS"
 )
 
 // TappoWindowSyncRow 是窗口同步需要的最小订阅快照（由仓储层查询后交给 service）。
@@ -92,6 +93,20 @@ type tappoWindowSyncConfig struct {
 	Interval time.Duration
 }
 
+// tappoWindowSyncTarget 表示一个 vm2api 槽位及其需要对齐的 sub2api 分组。
+type tappoWindowSyncTarget struct {
+	VMID     string
+	GroupIDs []int64
+}
+
+// tappoWindowSyncTargetsConfig 是协程级配置：同一组 API 凭据下可配置多个 vm→分组映射。
+type tappoWindowSyncTargetsConfig struct {
+	BaseURL  string
+	APIKey   string
+	Targets  []tappoWindowSyncTarget
+	Interval time.Duration
+}
+
 type tappoVM2APIWindowResets struct {
 	Reset5h string
 	Reset7d string
@@ -106,34 +121,90 @@ func tappoEnvBool(name string) bool {
 	}
 }
 
-// loadTappoWindowSyncConfig 从环境变量读取同步配置；任一必填项缺失则视为未开启。
-func loadTappoWindowSyncConfig() (tappoWindowSyncConfig, bool) {
-	if !tappoEnvBool(tappoWindowSyncEnabledEnv) {
-		return tappoWindowSyncConfig{}, false
-	}
-	cfg := tappoWindowSyncConfig{
-		BaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv(tappoWindowSyncBaseURLEnv)), "/"),
-		APIKey:   strings.TrimSpace(os.Getenv(tappoWindowSyncAPIKeyEnv)),
-		VMID:     strings.TrimSpace(os.Getenv(tappoWindowSyncVMIDEnv)),
-		Interval: tappoWindowSyncDefaultInterval,
-	}
-	if cfg.BaseURL == "" || cfg.APIKey == "" || cfg.VMID == "" {
-		return tappoWindowSyncConfig{}, false
-	}
-	for _, part := range strings.Split(os.Getenv(tappoWindowSyncGroupIDsEnv), ",") {
+// parseTappoWindowSyncGroupIDs 解析逗号分隔的分组 id 列表。
+func parseTappoWindowSyncGroupIDs(raw string) ([]int64, bool) {
+	var out []int64
+	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
 		id, err := strconv.ParseInt(part, 10, 64)
 		if err != nil || id <= 0 {
-			return tappoWindowSyncConfig{}, false
+			return nil, false
 		}
-		cfg.GroupIDs = append(cfg.GroupIDs, id)
+		out = append(out, id)
 	}
-	if len(cfg.GroupIDs) == 0 {
-		return tappoWindowSyncConfig{}, false
+	return out, len(out) > 0
+}
+
+// appendTappoWindowSyncTarget 合并同一 VM 的分组集合，避免重复同步同一订阅。
+func appendTappoWindowSyncTarget(targets []tappoWindowSyncTarget, vmid string, groupIDs []int64) []tappoWindowSyncTarget {
+	for i := range targets {
+		if targets[i].VMID != vmid {
+			continue
+		}
+		for _, id := range groupIDs {
+			found := false
+			for _, existing := range targets[i].GroupIDs {
+				if existing == id {
+					found = true
+					break
+				}
+			}
+			if !found {
+				targets[i].GroupIDs = append(targets[i].GroupIDs, id)
+			}
+		}
+		return targets
 	}
+	return append(targets, tappoWindowSyncTarget{VMID: vmid, GroupIDs: groupIDs})
+}
+
+// loadTappoWindowSyncConfig 从环境变量读取同步配置；任一必填项缺失则视为未开启。
+// 主映射仍用 VM_ID + GROUP_IDS；额外映射用 EXTRA_TARGETS，格式 "vm-09:7,vm-10:8"（逗号分隔条目）。
+func loadTappoWindowSyncConfig() (tappoWindowSyncTargetsConfig, bool) {
+	if !tappoEnvBool(tappoWindowSyncEnabledEnv) {
+		return tappoWindowSyncTargetsConfig{}, false
+	}
+	cfg := tappoWindowSyncTargetsConfig{
+		BaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv(tappoWindowSyncBaseURLEnv)), "/"),
+		APIKey:   strings.TrimSpace(os.Getenv(tappoWindowSyncAPIKeyEnv)),
+		Interval: tappoWindowSyncDefaultInterval,
+	}
+	vmid := strings.TrimSpace(os.Getenv(tappoWindowSyncVMIDEnv))
+	if cfg.BaseURL == "" || cfg.APIKey == "" || vmid == "" {
+		return tappoWindowSyncTargetsConfig{}, false
+	}
+	groupIDs, ok := parseTappoWindowSyncGroupIDs(os.Getenv(tappoWindowSyncGroupIDsEnv))
+	if !ok {
+		return tappoWindowSyncTargetsConfig{}, false
+	}
+	cfg.Targets = appendTappoWindowSyncTarget(nil, vmid, groupIDs)
+
+	if raw := strings.TrimSpace(os.Getenv(tappoWindowSyncExtraTargetsEnv)); raw != "" {
+		for _, entry := range strings.Split(raw, ",") {
+			entry = strings.TrimSpace(entry)
+			if entry == "" {
+				continue
+			}
+			pair := strings.SplitN(entry, ":", 2)
+			if len(pair) != 2 {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: ignore malformed extra target %q (want vm-id:group-id)", entry)
+				continue
+			}
+			extraVMID := strings.TrimSpace(pair[0])
+			// group 部分支持 "7" 或 "7+8"/"7|8" 多分组写法。
+			groupPart := strings.NewReplacer("|", ",", "+", ",").Replace(pair[1])
+			extraGroups, ok := parseTappoWindowSyncGroupIDs(groupPart)
+			if extraVMID == "" || !ok {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: ignore malformed extra target %q (want vm-id:group-id)", entry)
+				continue
+			}
+			cfg.Targets = appendTappoWindowSyncTarget(cfg.Targets, extraVMID, extraGroups)
+		}
+	}
+
 	if raw := strings.TrimSpace(os.Getenv(tappoWindowSyncIntervalEnv)); raw != "" {
 		if secs, err := strconv.Atoi(raw); err == nil {
 			interval := time.Duration(secs) * time.Second
@@ -149,6 +220,14 @@ func loadTappoWindowSyncConfig() (tappoWindowSyncConfig, bool) {
 	return cfg, true
 }
 
+func tappoWindowSyncTargetsString(targets []tappoWindowSyncTarget) string {
+	parts := make([]string, 0, len(targets))
+	for _, t := range targets {
+		parts = append(parts, fmt.Sprintf("%s:%v", t.VMID, t.GroupIDs))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // startTappoVM2APIWindowSync 按环境变量配置启动 vm2api 窗口锚定同步协程（默认关闭）。
 func (s *SubscriptionService) startTappoVM2APIWindowSync() {
 	cfg, ok := loadTappoWindowSyncConfig()
@@ -161,11 +240,16 @@ func (s *SubscriptionService) startTappoVM2APIWindowSync() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.windowSyncCancel = cancel
-	logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync enabled: base=%s vm=%s groups=%v interval=%s", cfg.BaseURL, cfg.VMID, cfg.GroupIDs, cfg.Interval)
+	logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync enabled: base=%s targets=%s interval=%s", cfg.BaseURL, tappoWindowSyncTargetsString(cfg.Targets), cfg.Interval)
 	go s.runTappoVM2APIWindowSync(ctx, cfg)
 }
 
-func (s *SubscriptionService) runTappoVM2APIWindowSync(ctx context.Context, cfg tappoWindowSyncConfig) {
+type tappoWindowSyncErrState struct {
+	err string
+	at  time.Time
+}
+
+func (s *SubscriptionService) runTappoVM2APIWindowSync(ctx context.Context, cfg tappoWindowSyncTargetsConfig) {
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
@@ -184,25 +268,34 @@ func (s *SubscriptionService) runTappoVM2APIWindowSync(ctx context.Context, cfg 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	var (
-		lastErr   string
-		lastErrAt time.Time
-	)
+	lastErrs := make(map[string]tappoWindowSyncErrState)
 	for {
-		summary, err := s.syncTappoVM2APIWindows(ctx, client, cfg)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			if err.Error() != lastErr || time.Since(lastErrAt) >= 10*time.Minute {
-				logger.LegacyPrintf("service.tappo_window_sync", "Warning: vm2api window sync failed (vm=%s groups=%v): %v", cfg.VMID, cfg.GroupIDs, err)
-				lastErr = err.Error()
-				lastErrAt = time.Now()
+		for _, target := range cfg.Targets {
+			if ctx.Err() != nil {
+				return
 			}
-		} else {
-			if lastErr != "" {
-				logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync recovered (vm=%s)", cfg.VMID)
-				lastErr = ""
+			single := tappoWindowSyncConfig{
+				BaseURL:  cfg.BaseURL,
+				APIKey:   cfg.APIKey,
+				VMID:     target.VMID,
+				GroupIDs: target.GroupIDs,
+				Interval: cfg.Interval,
+			}
+			summary, err := s.syncTappoVM2APIWindows(ctx, client, single)
+			if ctx.Err() != nil {
+				return
+			}
+			state := lastErrs[target.VMID]
+			if err != nil {
+				if err.Error() != state.err || time.Since(state.at) >= 10*time.Minute {
+					logger.LegacyPrintf("service.tappo_window_sync", "Warning: vm2api window sync failed (vm=%s groups=%v): %v", target.VMID, target.GroupIDs, err)
+					lastErrs[target.VMID] = tappoWindowSyncErrState{err: err.Error(), at: time.Now()}
+				}
+				continue
+			}
+			if state.err != "" {
+				logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync recovered (vm=%s)", target.VMID)
+				delete(lastErrs, target.VMID)
 			}
 			if summary != "" {
 				logger.LegacyPrintf("service.tappo_window_sync", "%s", summary)
