@@ -1,0 +1,435 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+)
+
+// tappo: 把订阅的 5 小时 / 7 天用量窗口锚定到 vm2api 面板上报的账号级重置时间。
+//
+// 背景：同一个 Claude Max 账号（例如 vm-01）的 5h / 7d 窗口由 Claude 按账号维度滚动，
+// vm2api 会把当前窗口的重置时刻通过面板的 data.vm.reset_5h / reset_7d 暴露出来；
+// 而 sub2api 默认按「订阅激活 / 首次计费」起算固定窗口，两边的重置时刻会对不上。
+// 开启本同步后，后台协程按固定间隔轮询 vm2api 面板：
+//
+//	GET {base}/api/panel/vms/{vmID}  ->  data.vm.reset_5h / data.vm.reset_7d
+//
+// 并把目标分组下活跃订阅的 five_hour_window_start / weekly_window_start 对齐到
+// 「reset - 窗口长度」（即窗口结束时间 == vm2api 的重置时间）。
+//
+// 对齐规则（只接受合法的重置时间；reset 必须落在未来才做常规对齐，避免用陈旧值回退窗口）：
+//   - desired = reset - period
+//   - 订阅窗口起点与 desired 相差在容差内：不动
+//   - desired > 起点：窗口前移；若旧窗口已过期、或前移超过半个周期（说明中间发生过重置），
+//     同时清零窗口用量（新窗口从 desired 起算）；否则只移动起点、保留已记录用量
+//   - desired < 起点：窗口后移（提前结束），保留已记录用量（偏保守，不会多放额度）
+//   - 5h 额外做「过期归位」：reset_5h 已经落到过去、而订阅侧 5h 窗口按自己的起点看还没结束
+//     （首次对齐前 / 异常状态）时，把起点设为 reset_5h - 5h 并清零用量。该操作天然只生效一次：
+//     归位后窗口即过期，之后新开的窗口起点必然晚于 reset_5h，不再满足条件。
+//
+// 未配置环境变量时完全不启动协程，不影响上游默认行为。
+
+const (
+	// tappoWeeklyWindow 是 7 天用量窗口的长度。
+	tappoWeeklyWindow = 7 * 24 * time.Hour
+
+	// tappoWindowSyncTolerance 是判定「起点已对齐」的时间容差：
+	// vm2api 的重置时间是秒级精度，sub2api 的窗口起点是微秒级，两者天然有 <1s 的误差。
+	tappoWindowSyncTolerance = 2 * time.Second
+
+	tappoWindowSyncDefaultInterval = 60 * time.Second
+	tappoWindowSyncMinInterval     = 10 * time.Second
+	tappoWindowSyncMaxInterval     = 3600 * time.Second
+)
+
+const (
+	tappoWindowSyncEnabledEnv  = "TAPPO_VM2API_WINDOW_SYNC_ENABLED"
+	tappoWindowSyncBaseURLEnv  = "TAPPO_VM2API_WINDOW_SYNC_BASE_URL"
+	tappoWindowSyncAPIKeyEnv   = "TAPPO_VM2API_WINDOW_SYNC_API_KEY"
+	tappoWindowSyncVMIDEnv     = "TAPPO_VM2API_WINDOW_SYNC_VM_ID"
+	tappoWindowSyncGroupIDsEnv = "TAPPO_VM2API_WINDOW_SYNC_GROUP_IDS"
+	tappoWindowSyncIntervalEnv = "TAPPO_VM2API_WINDOW_SYNC_INTERVAL_SECONDS"
+)
+
+// TappoWindowSyncRow 是窗口同步需要的最小订阅快照（由仓储层查询后交给 service）。
+type TappoWindowSyncRow struct {
+	ID                  int64
+	UserID              int64
+	GroupID             int64
+	FiveHourWindowStart *time.Time
+	WeeklyWindowStart   *time.Time
+}
+
+// tappoWindowSyncStore 由 repository 的订阅仓储额外实现。
+// 单独定义而不加进 UserSubscriptionRepository，避免改动上游接口后要同步修改所有测试桩。
+type tappoWindowSyncStore interface {
+	TappoListWindowSyncSubscriptions(ctx context.Context, groupIDs []int64) ([]TappoWindowSyncRow, error)
+	// TappoAdvanceSubscriptionFiveHourWindow 以 expectedStart 做乐观锁更新 5h 窗口起点；
+	// resetUsage 为 true 时同时清零 five_hour_usage_usd。返回是否实际更新了一行。
+	TappoAdvanceSubscriptionFiveHourWindow(ctx context.Context, id int64, expectedStart *time.Time, newStart time.Time, resetUsage bool) (bool, error)
+	// TappoAdvanceSubscriptionWeeklyWindow 以 expectedStart 做乐观锁更新周窗口起点；
+	// resetUsage 为 true 时同时清零 weekly_usage_usd。返回是否实际更新了一行。
+	TappoAdvanceSubscriptionWeeklyWindow(ctx context.Context, id int64, expectedStart *time.Time, newStart time.Time, resetUsage bool) (bool, error)
+}
+
+type tappoWindowSyncConfig struct {
+	BaseURL  string
+	APIKey   string
+	VMID     string
+	GroupIDs []int64
+	Interval time.Duration
+}
+
+type tappoVM2APIWindowResets struct {
+	Reset5h string
+	Reset7d string
+}
+
+func tappoEnvBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// loadTappoWindowSyncConfig 从环境变量读取同步配置；任一必填项缺失则视为未开启。
+func loadTappoWindowSyncConfig() (tappoWindowSyncConfig, bool) {
+	if !tappoEnvBool(tappoWindowSyncEnabledEnv) {
+		return tappoWindowSyncConfig{}, false
+	}
+	cfg := tappoWindowSyncConfig{
+		BaseURL:  strings.TrimRight(strings.TrimSpace(os.Getenv(tappoWindowSyncBaseURLEnv)), "/"),
+		APIKey:   strings.TrimSpace(os.Getenv(tappoWindowSyncAPIKeyEnv)),
+		VMID:     strings.TrimSpace(os.Getenv(tappoWindowSyncVMIDEnv)),
+		Interval: tappoWindowSyncDefaultInterval,
+	}
+	if cfg.BaseURL == "" || cfg.APIKey == "" || cfg.VMID == "" {
+		return tappoWindowSyncConfig{}, false
+	}
+	for _, part := range strings.Split(os.Getenv(tappoWindowSyncGroupIDsEnv), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id <= 0 {
+			return tappoWindowSyncConfig{}, false
+		}
+		cfg.GroupIDs = append(cfg.GroupIDs, id)
+	}
+	if len(cfg.GroupIDs) == 0 {
+		return tappoWindowSyncConfig{}, false
+	}
+	if raw := strings.TrimSpace(os.Getenv(tappoWindowSyncIntervalEnv)); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil {
+			interval := time.Duration(secs) * time.Second
+			if interval < tappoWindowSyncMinInterval {
+				interval = tappoWindowSyncMinInterval
+			}
+			if interval > tappoWindowSyncMaxInterval {
+				interval = tappoWindowSyncMaxInterval
+			}
+			cfg.Interval = interval
+		}
+	}
+	return cfg, true
+}
+
+// startTappoVM2APIWindowSync 按环境变量配置启动 vm2api 窗口锚定同步协程（默认关闭）。
+func (s *SubscriptionService) startTappoVM2APIWindowSync() {
+	cfg, ok := loadTappoWindowSyncConfig()
+	if !ok {
+		return
+	}
+	if _, ok := s.userSubRepo.(tappoWindowSyncStore); !ok {
+		logger.LegacyPrintf("service.tappo_window_sync", "Warning: subscription repository does not support vm2api window sync; sync disabled")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.windowSyncCancel = cancel
+	logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync enabled: base=%s vm=%s groups=%v interval=%s", cfg.BaseURL, cfg.VMID, cfg.GroupIDs, cfg.Interval)
+	go s.runTappoVM2APIWindowSync(ctx, cfg)
+}
+
+func (s *SubscriptionService) runTappoVM2APIWindowSync(ctx context.Context, cfg tappoWindowSyncConfig) {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 nil, // 直连 tailnet / 内网地址，不走环境代理
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   5 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConnsPerHost:   2,
+			ResponseHeaderTimeout: 8 * time.Second,
+		},
+	}
+	interval := cfg.Interval
+	if interval <= 0 {
+		interval = tappoWindowSyncDefaultInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	var (
+		lastErr   string
+		lastErrAt time.Time
+	)
+	for {
+		summary, err := s.syncTappoVM2APIWindows(ctx, client, cfg)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if err.Error() != lastErr || time.Since(lastErrAt) >= 10*time.Minute {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: vm2api window sync failed (vm=%s groups=%v): %v", cfg.VMID, cfg.GroupIDs, err)
+				lastErr = err.Error()
+				lastErrAt = time.Now()
+			}
+		} else {
+			if lastErr != "" {
+				logger.LegacyPrintf("service.tappo_window_sync", "vm2api window sync recovered (vm=%s)", cfg.VMID)
+				lastErr = ""
+			}
+			if summary != "" {
+				logger.LegacyPrintf("service.tappo_window_sync", "%s", summary)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// syncTappoVM2APIWindows 执行一轮同步；有实际更新时返回摘要，否则返回空串。
+func (s *SubscriptionService) syncTappoVM2APIWindows(ctx context.Context, client *http.Client, cfg tappoWindowSyncConfig) (string, error) {
+	now := time.Now().UTC()
+	resets, err := fetchTappoVM2APIWindowResets(ctx, client, cfg)
+	if err != nil {
+		return "", err
+	}
+
+	reset5h, ok5 := tappoParseVM2APIReset(resets.Reset5h, TappoFiveHourWindow, now)
+	reset7d, ok7 := tappoParseVM2APIReset(resets.Reset7d, tappoWeeklyWindow, now)
+	past5h, past5hOK := tappoParseVM2APIPastReset(resets.Reset5h, now)
+	if !ok5 && !ok7 && !past5hOK {
+		return "", nil
+	}
+
+	store, ok := s.userSubRepo.(tappoWindowSyncStore)
+	if !ok {
+		return "", errors.New("subscription repository does not support vm2api window sync")
+	}
+	rows, err := store.TappoListWindowSyncSubscriptions(ctx, cfg.GroupIDs)
+	if err != nil {
+		return "", fmt.Errorf("list subscriptions: %w", err)
+	}
+
+	expired5hStart := past5h.Add(-TappoFiveHourWindow)
+	var (
+		changed5h      int
+		changed7d      int
+		expired5hCount int
+	)
+	for _, row := range rows {
+		rowChanged := false
+
+		if ok5 {
+			newStart, resetUsage, changed := tappoAlignSubscriptionWindow(row.FiveHourWindowStart, now, reset5h, TappoFiveHourWindow)
+			if changed {
+				updated, err := store.TappoAdvanceSubscriptionFiveHourWindow(ctx, row.ID, row.FiveHourWindowStart, newStart, resetUsage)
+				if err != nil {
+					return "", fmt.Errorf("update 5h window for subscription %d: %w", row.ID, err)
+				}
+				if updated {
+					rowChanged = true
+					changed5h++
+				}
+			}
+		} else if past5hOK && row.FiveHourWindowStart != nil {
+			// 订阅侧 5h 窗口在 sub2api 看来还没结束（起点 + 5h > now），但起点早于 vm2api 的
+			// reset_5h（该 reset 已经过去）→ 窗口实际已结束：归位为 reset_5h - 5h 并清零用量。
+			// 归位后起点 + 5h == reset_5h <= now，不再满足条件，因此不会重复触发；
+			// 之后新开的窗口起点必然晚于 reset_5h，同样不会被误伤。
+			cur := *row.FiveHourWindowStart
+			if now.Before(cur.Add(TappoFiveHourWindow)) && cur.Before(past5h) {
+				updated, err := store.TappoAdvanceSubscriptionFiveHourWindow(ctx, row.ID, row.FiveHourWindowStart, expired5hStart, true)
+				if err != nil {
+					return "", fmt.Errorf("expire stale 5h window for subscription %d: %w", row.ID, err)
+				}
+				if updated {
+					rowChanged = true
+					changed5h++
+					expired5hCount++
+				}
+			}
+		}
+
+		if ok7 && row.WeeklyWindowStart != nil {
+			newStart, resetUsage, changed := tappoAlignSubscriptionWindow(row.WeeklyWindowStart, now, reset7d, tappoWeeklyWindow)
+			if changed {
+				updated, err := store.TappoAdvanceSubscriptionWeeklyWindow(ctx, row.ID, row.WeeklyWindowStart, newStart, resetUsage)
+				if err != nil {
+					return "", fmt.Errorf("update weekly window for subscription %d: %w", row.ID, err)
+				}
+				if updated {
+					rowChanged = true
+					changed7d++
+				}
+			}
+		}
+
+		if rowChanged {
+			if err := s.invalidateSubscriptionCaches(row.UserID, row.GroupID); err != nil {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: invalidate caches for user=%d group=%d: %v", row.UserID, row.GroupID, err)
+			}
+		}
+	}
+
+	if changed5h == 0 && changed7d == 0 {
+		return "", nil
+	}
+	parts := make([]string, 0, 4)
+	if ok5 {
+		parts = append(parts, "reset_5h="+reset5h.Format(time.RFC3339))
+	}
+	if ok7 {
+		parts = append(parts, "reset_7d="+reset7d.Format(time.RFC3339))
+	}
+	return fmt.Sprintf("vm2api window sync applied (vm=%s groups=%v): %s; updated 5h=%d (expired=%d) weekly=%d",
+		cfg.VMID, cfg.GroupIDs, strings.Join(parts, " "), changed5h, expired5hCount, changed7d), nil
+}
+
+// tappoAlignSubscriptionWindow 计算订阅窗口起点如何对齐到 vm2api 的窗口起点。
+// 入参 reset 必须是仍有效的窗口重置时刻（通常在未来）；返回新的窗口起点、
+// 是否需要清零窗口用量，以及是否需要写库。
+func tappoAlignSubscriptionWindow(cur *time.Time, now, reset time.Time, period time.Duration) (time.Time, bool, bool) {
+	desired := reset.Add(-period)
+	if cur == nil {
+		// 窗口尚未开始（如 5h 首次计费前）：直接把起点锚定到 vm2api 当前窗口起点，用量保持不变。
+		return desired, false, true
+	}
+	diff := desired.Sub(*cur)
+	if diff >= -tappoWindowSyncTolerance && diff <= tappoWindowSyncTolerance {
+		return *cur, false, false
+	}
+	if diff > 0 {
+		// 新的窗口起点晚于订阅旧起点：旧窗口已过期、或前移超过半个周期（说明中间发生过重置）
+		// 时清零用量；否则只是对齐误差，保留已记录用量。
+		oldEnd := cur.Add(period)
+		if !now.Before(oldEnd) || diff > period/2 {
+			return desired, true, true
+		}
+		return desired, false, true
+	}
+	// desired 早于订阅起点：把窗口结束时间提前到 vm2api 的重置时刻，保留已记录用量。
+	return desired, false, true
+}
+
+// tappoParseResetTimestamp 解析 vm2api 面板返回的 RFC3339 重置时间。
+func tappoParseResetTimestamp(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}
+
+// tappoParseVM2APIReset 解析「仍在生效」的窗口重置时间：必须在未来，且不晚于 now + period + 24h
+// （超出该范围的数值视为异常数据，跳过本轮，避免把窗口推到离谱的位置）。
+func tappoParseVM2APIReset(raw string, period time.Duration, now time.Time) (time.Time, bool) {
+	t, ok := tappoParseResetTimestamp(raw)
+	if !ok {
+		return time.Time{}, false
+	}
+	if !t.After(now.Add(5 * time.Second)) {
+		return time.Time{}, false
+	}
+	if t.Sub(now) > period+24*time.Hour {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// tappoParseVM2APIPastReset 解析「刚过去」的 5h 重置时间（仅在 now 之前 12 小时内才认为可信），
+// 用于把订阅侧仍显示活跃、但实际已经结束的 5h 窗口归位。
+func tappoParseVM2APIPastReset(raw string, now time.Time) (time.Time, bool) {
+	t, ok := tappoParseResetTimestamp(raw)
+	if !ok {
+		return time.Time{}, false
+	}
+	if t.After(now) {
+		return time.Time{}, false
+	}
+	if now.Sub(t) > 12*time.Hour {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+type tappoVM2APIVMWindowPayload struct {
+	OK   bool `json:"ok"`
+	Data struct {
+		VM struct {
+			Reset5h string `json:"reset_5h"`
+			Reset7d string `json:"reset_7d"`
+		} `json:"vm"`
+	} `json:"data"`
+}
+
+// fetchTappoVM2APIWindowResets 读取 vm2api 面板中指定 VM 的 reset_5h / reset_7d。
+// 面板接口：GET {base}/api/panel/vms/{vmID}，Authorization: Bearer <master key>。
+func fetchTappoVM2APIWindowResets(ctx context.Context, client *http.Client, cfg tappoWindowSyncConfig) (tappoVM2APIWindowResets, error) {
+	endpoint := cfg.BaseURL + "/api/panel/vms/" + url.PathEscape(cfg.VMID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return tappoVM2APIWindowResets{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return tappoVM2APIWindowResets{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		return tappoVM2APIWindowResets{}, fmt.Errorf("vm2api panel HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return tappoVM2APIWindowResets{}, err
+	}
+	var payload tappoVM2APIVMWindowPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return tappoVM2APIWindowResets{}, fmt.Errorf("decode vm2api panel response: %w", err)
+	}
+	if !payload.OK {
+		return tappoVM2APIWindowResets{}, errors.New("vm2api panel response ok=false")
+	}
+	return tappoVM2APIWindowResets{
+		Reset5h: payload.Data.VM.Reset5h,
+		Reset7d: payload.Data.VM.Reset7d,
+	}, nil
+}

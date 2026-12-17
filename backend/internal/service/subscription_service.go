@@ -57,6 +57,9 @@ type SubscriptionService struct {
 
 	maintenanceQueue *SubscriptionMaintenanceQueue
 	now              func() time.Time
+
+	// tappo: vm2api 5h/7d 窗口锚定同步协程的取消函数（未开启时为 nil）
+	windowSyncCancel context.CancelFunc
 }
 
 // NewSubscriptionService 创建订阅服务
@@ -71,6 +74,7 @@ func NewSubscriptionService(groupRepo GroupRepository, userSubRepo UserSubscript
 	svc.initSubCache(cfg)
 	svc.initMaintenanceQueue(cfg)
 	svc.StartSubCacheInvalidationSubscriber(context.Background())
+	svc.startTappoVM2APIWindowSync()
 	return svc
 }
 
@@ -89,6 +93,9 @@ func (s *SubscriptionService) initMaintenanceQueue(cfg *config.Config) {
 func (s *SubscriptionService) Stop() {
 	if s == nil {
 		return
+	}
+	if s.windowSyncCancel != nil {
+		s.windowSyncCancel()
 	}
 	if s.maintenanceQueue != nil {
 		s.maintenanceQueue.Stop()
