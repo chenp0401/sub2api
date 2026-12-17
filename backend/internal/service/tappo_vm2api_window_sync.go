@@ -167,14 +167,14 @@ func (s *SubscriptionService) startTappoVM2APIWindowSync() {
 
 func (s *SubscriptionService) runTappoVM2APIWindowSync(ctx context.Context, cfg tappoWindowSyncConfig) {
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			Proxy:                 nil, // 直连 tailnet / 内网地址，不走环境代理
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,
 			IdleConnTimeout:       90 * time.Second,
 			MaxIdleConnsPerHost:   2,
-			ResponseHeaderTimeout: 8 * time.Second,
+			ResponseHeaderTimeout: 25 * time.Second,
 		},
 	}
 	interval := cfg.Interval
