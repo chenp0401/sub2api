@@ -20,7 +20,7 @@ on:
         default: false
 
 env:
-  IMAGE: ghcr.io/tappo-dev/sub2api
+  IMAGE: ghcr.io/chenp0401/sub2api
 
 jobs:
   build:
