@@ -257,6 +257,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	// 获取订阅信息（可能为nil）- 提前获取用于后续检查
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 
+	// tappo: Fable 专属周限额（仅 Fable 请求；在并发槽/转发前拒绝）
+	if !h.checkTappoFableWeeklyLimit(c, subscription, reqModel) {
+		return
+	}
+
 	// 非流式：客户端断开后继续等上游跑完并计费，期间保持并发名额（见 prepareNonStreamDisconnectDrain）
 	slotCtx, nonStreamDrain, cleanupNonStreamDrain := h.prepareNonStreamDisconnectDrain(c, reqLog, reqStream)
 	defer cleanupNonStreamDrain()
@@ -2481,6 +2486,11 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	// 获取订阅信息（可能为nil）
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 
+	// tappo: Fable 专属周限额（仅 Fable 请求）
+	if !h.checkTappoFableWeeklyLimit(c, subscription, parsedReq.Model) {
+		return
+	}
+
 	// 校验 billing eligibility（订阅/余额）
 	// 【注意】不计算并发，但需要校验订阅/余额
 	if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
@@ -2821,6 +2831,10 @@ func billingErrorDetails(err error) (status int, code, message string, retryAfte
 	}
 	// tappo: 订阅 5 小时限额与 RPM 一样映射 429 + Retry-After（窗口结束时间）
 	if errors.Is(err, service.ErrFiveHourLimitExceeded) {
+		return http.StatusTooManyRequests, "rate_limit_exceeded", pkgerrors.Message(err), extractQuotaResetSeconds(err)
+	}
+	// tappo: Fable 专属周限额同样映射 429 + Retry-After（周窗口结束时间）
+	if errors.Is(err, service.ErrFableWeeklyLimitExceeded) {
 		return http.StatusTooManyRequests, "rate_limit_exceeded", pkgerrors.Message(err), extractQuotaResetSeconds(err)
 	}
 	if errors.Is(err, service.ErrUserPlatformDailyQuotaExhausted) ||

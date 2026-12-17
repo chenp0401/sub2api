@@ -426,17 +426,29 @@ func (r *userSubscriptionRepository) ResetDailyUsage(ctx context.Context, id int
 
 func (r *userSubscriptionRepository) ResetWeeklyUsage(ctx context.Context, id int64, expectedWindowStart *time.Time, newWindowStart time.Time) error {
 	client := clientFromContext(ctx, r.client)
-	query := client.UserSubscription.Update().Where(usersubscription.IDEQ(id))
-	if expectedWindowStart == nil {
-		query = query.Where(usersubscription.WeeklyWindowStartIsNil())
-	} else {
-		query = query.Where(usersubscription.WeeklyWindowStartEQ(*expectedWindowStart))
+	// tappo: 周窗口重置时一并清零 Fable 专属周用量（与 weekly_usage_usd 同窗口、同事务）。
+	var expected any
+	if expectedWindowStart != nil {
+		expected = expectedWindowStart.UTC()
 	}
-	n, err := query.
-		SetWeeklyUsageUsd(0).
-		SetWeeklyWindowStart(newWindowStart).
-		Save(ctx)
-	return r.translateConditionalWindowReset(ctx, client, id, n, err)
+	res, err := client.ExecContext(ctx, `
+		UPDATE user_subscriptions
+		SET weekly_usage_usd = 0,
+			weekly_fable_usage_usd = 0,
+			weekly_window_start = $3,
+			updated_at = NOW()
+		WHERE id = $1
+			AND deleted_at IS NULL
+			AND weekly_window_start IS NOT DISTINCT FROM $2::timestamptz
+	`, id, expected, newWindowStart.UTC())
+	if err != nil {
+		return translatePersistenceError(err, service.ErrSubscriptionNotFound, nil)
+	}
+	affected, rowsErr := res.RowsAffected()
+	if rowsErr != nil {
+		return translatePersistenceError(rowsErr, service.ErrSubscriptionNotFound, nil)
+	}
+	return r.translateConditionalWindowReset(ctx, client, id, int(affected), nil)
 }
 
 func (r *userSubscriptionRepository) ResetMonthlyUsage(ctx context.Context, id int64, expectedWindowStart *time.Time, newWindowStart time.Time) error {

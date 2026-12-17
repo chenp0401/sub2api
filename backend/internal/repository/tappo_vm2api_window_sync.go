@@ -99,6 +99,7 @@ func (r *userSubscriptionRepository) TappoAdvanceSubscriptionWeeklyWindow(ctx co
 		UPDATE user_subscriptions
 		SET weekly_window_start = $3,
 			weekly_usage_usd = CASE WHEN $4 THEN 0 ELSE weekly_usage_usd END,
+			weekly_fable_usage_usd = CASE WHEN $4 THEN 0 ELSE weekly_fable_usage_usd END,
 			updated_at = NOW()
 		WHERE id = $1
 			AND deleted_at IS NULL

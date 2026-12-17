@@ -340,6 +340,10 @@ func buildUsageBillingCommand(requestID string, usageLog *UsageLog, p *postUsage
 	if p.IsSubscriptionBill && p.Subscription != nil && p.Cost.TotalCost > 0 {
 		cmd.SubscriptionID = &p.Subscription.ID
 		cmd.SubscriptionCost = p.Cost.ActualCost
+		// tappo: Fable 模型单独累计到订阅的 Fable 周用量（仅用于 Fable 专属周限额）。
+		if isAnthropicFableModel(cmd.Model) {
+			cmd.SubscriptionFableCost = p.Cost.ActualCost
+		}
 	} else if p.Cost.ActualCost > 0 {
 		cmd.BalanceCost = p.Cost.ActualCost
 	}

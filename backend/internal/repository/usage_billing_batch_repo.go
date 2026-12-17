@@ -109,7 +109,7 @@ func validateUsageBillingBatch(cmds []*service.UsageBillingCommand) (int64, erro
 		if cmd.RequestID == "" {
 			return 0, service.ErrUsageBillingRequestIDRequired
 		}
-		for _, amount := range []float64{cmd.BalanceCost, cmd.SubscriptionCost, cmd.APIKeyQuotaCost, cmd.APIKeyRateLimitCost, cmd.AccountQuotaCost} {
+		for _, amount := range []float64{cmd.BalanceCost, cmd.SubscriptionCost, cmd.SubscriptionFableCost, cmd.APIKeyQuotaCost, cmd.APIKeyRateLimitCost, cmd.AccountQuotaCost} {
 			if math.IsNaN(amount) || math.IsInf(amount, 0) {
 				return 0, errUsageBillingBatchNonFiniteAmount
 			}
@@ -331,8 +331,18 @@ func applyUsageBillingBatchSubscriptions(ctx context.Context, tx *sql.Tx, cmds [
 		}
 		return *cmd.SubscriptionID, cmd.SubscriptionCost, true
 	})
+	fableGroups, _ := groupUsageBillingAmounts(cmds, applied, func(cmd *service.UsageBillingCommand) (int64, float64, bool) {
+		if cmd.SubscriptionID == nil {
+			return 0, 0, false
+		}
+		return *cmd.SubscriptionID, cmd.SubscriptionFableCost, true
+	})
 	for _, id := range ids {
-		if err := incrementUsageBillingSubscription(ctx, tx, id, groups[id].sum.InexactFloat64()); err != nil {
+		fableCost := 0.0
+		if g := fableGroups[id]; g != nil {
+			fableCost = g.sum.InexactFloat64()
+		}
+		if err := incrementUsageBillingSubscription(ctx, tx, id, groups[id].sum.InexactFloat64(), fableCost); err != nil {
 			return err
 		}
 	}

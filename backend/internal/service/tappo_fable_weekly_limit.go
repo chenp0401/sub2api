@@ -1,0 +1,76 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+)
+
+// tappo: 订阅分组 Fable 模型专属周限额。
+//
+// Claude Max 的 Fable 模型走独立的 7d_oi 周桶。本限额按订阅（user_subscription）
+// 单独累计 Fable 模型用量，并复用已有的 weekly_window_start 窗口（由 vm2api
+// reset_7d 同步锚定）。只有请求模型属于 Fable 家族时才在准入阶段校验并可能拒绝；
+// 普通 Claude 模型不受影响。
+
+var ErrFableWeeklyLimitExceeded = infraerrors.TooManyRequests("FABLE_WEEKLY_LIMIT_EXCEEDED", "Fable weekly usage limit exceeded")
+
+// tappoFableWeeklyLimitStore 由 repository 的订阅仓储实现；单独定义避免改动上游大接口。
+type tappoFableWeeklyLimitStore interface {
+	TappoGetFableWeeklyLimit(ctx context.Context, subscriptionID int64) (limitUSD float64, hasLimit bool, usageUSD float64, weekStart *time.Time, err error)
+}
+
+// tappoFableWeeklyLimitDecision 纯函数：返回是否超限以及当前周窗口结束时间（可为零值）。
+func tappoFableWeeklyLimitDecision(usageUSD, limitUSD float64, weekStart *time.Time, now time.Time) (time.Time, bool) {
+	if limitUSD <= 0 {
+		return time.Time{}, false
+	}
+	if weekStart != nil {
+		end := weekStart.Add(tappoWeeklyWindow)
+		if !now.Before(end) {
+			// 窗口已过期但订阅周重置还没跑（窗口维护在准入前执行，通常不会走到这里）：按新窗口 0 处理。
+			return time.Time{}, false
+		}
+		if usageUSD >= limitUSD {
+			return end, true
+		}
+		return time.Time{}, false
+	}
+	if usageUSD >= limitUSD {
+		return time.Time{}, true
+	}
+	return time.Time{}, false
+}
+
+// CheckTappoFableWeeklyLimit 在 Fable 请求准入前检查该订阅的 Fable 专属周限额。
+// 非 Fable 请求直接放行；未配置限额或读取失败时 fail-open（不影响正常转发）。
+func (s *BillingCacheService) CheckTappoFableWeeklyLimit(ctx context.Context, sub *UserSubscription, model string) error {
+	if s == nil || sub == nil || !isAnthropicFableModel(model) {
+		return nil
+	}
+	store, ok := s.subRepo.(tappoFableWeeklyLimitStore)
+	if !ok {
+		return nil
+	}
+	limitUSD, hasLimit, usageUSD, weekStart, err := store.TappoGetFableWeeklyLimit(ctx, sub.ID)
+	if err != nil {
+		if !errors.Is(err, ErrSubscriptionNotFound) {
+			logger.LegacyPrintf("service.tappo_fable_limit", "Warning: load fable weekly limit failed subscription=%d: %v", sub.ID, err)
+		}
+		return nil
+	}
+	if !hasLimit {
+		return nil
+	}
+	resetAt, exceeded := tappoFableWeeklyLimitDecision(usageUSD, limitUSD, weekStart, time.Now())
+	if !exceeded {
+		return nil
+	}
+	if !resetAt.IsZero() {
+		return withWindowResetsMetadata(ErrFableWeeklyLimitExceeded, resetAt)
+	}
+	return ErrFableWeeklyLimitExceeded
+}
