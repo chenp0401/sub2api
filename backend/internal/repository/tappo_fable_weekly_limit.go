@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -20,17 +19,27 @@ func (r *userSubscriptionRepository) TappoGetFableWeeklyLimit(ctx context.Contex
 		usage     sql.NullFloat64
 		weekStart sql.NullTime
 	)
-	err := client.QueryRowContext(ctx, `
+	rows, err := client.QueryContext(ctx, `
 		SELECT g.weekly_fable_limit_usd, us.weekly_fable_usage_usd, us.weekly_window_start
 		FROM user_subscriptions us
 		JOIN groups g ON g.id = us.group_id
 		WHERE us.id = $1
 			AND us.deleted_at IS NULL
-	`, subscriptionID).Scan(&limit, &usage, &weekStart)
-	if errors.Is(err, sql.ErrNoRows) {
+	`, subscriptionID)
+	if err != nil {
+		return 0, false, 0, nil, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, false, 0, nil, err
+		}
 		return 0, false, 0, nil, service.ErrSubscriptionNotFound
 	}
-	if err != nil {
+	if err := rows.Scan(&limit, &usage, &weekStart); err != nil {
+		return 0, false, 0, nil, err
+	}
+	if err := rows.Err(); err != nil {
 		return 0, false, 0, nil, err
 	}
 	var start *time.Time
