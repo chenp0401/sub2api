@@ -23,6 +23,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/reqtiming"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -148,7 +149,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	defer h.maybeLogCompatibilityFallbackMetrics(reqLog)
 
 	// 读取请求体
+	bodyReadStart := time.Now()
 	body, err := readLenientJSONRequestBodyWithPrealloc(c.Request, h.cfg)
+	bodyReadDone := time.Now()
+	reqtiming.SetBodyRead(c, bodyReadDone.Sub(bodyReadStart))
 	if err != nil {
 		if handleRequestBodyReadError(c, reqLog, err) {
 			return
@@ -705,6 +709,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			h.gatewayService.ReleaseAccountSession(context.Background(), acc, sessionKey)
 		}
 	}()
+
+	reqtiming.SetParse(c, time.Since(bodyReadDone))
+	reqtiming.MarkScheduleStart(c)
 
 	for {
 		fs := NewFailoverState(h.maxAccountSwitches, hasBoundSession)
