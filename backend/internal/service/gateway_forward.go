@@ -64,6 +64,56 @@ func (s *GatewayService) shouldFailoverUpstreamError(statusCode int) bool {
 	}
 }
 
+// isPoolExhaustedUpstreamResponse reports whether an upstream 503 is vm2api's
+// pool_exhausted response, e.g.
+// {"type":"error","error":{"type":"api_error","code":"pool_exhausted","message":"no eligible available node in pool","request_id":"..."}}.
+func isPoolExhaustedUpstreamResponse(statusCode int, body []byte) bool {
+	if statusCode != http.StatusServiceUnavailable || len(body) == 0 {
+		return false
+	}
+	switch strings.TrimSpace(gjson.GetBytes(body, "error.code").String()) {
+	case "pool_exhausted", "pool_empty", "pool_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
+// passthroughPoolExhaustedResponse 把 vm2api 池空 503 原样回写给客户端：不重试、不换号、
+// 不标记账号状态，也不再触发单账号分组的 2s 退避重试循环。
+func (s *GatewayService) passthroughPoolExhaustedResponse(c *gin.Context, resp *http.Response, account *Account, respBody []byte) (*ForwardResult, error) {
+	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
+	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
+	logger.LegacyPrintf("service.gateway", "[Forward] Upstream pool_exhausted passthrough (no retry): Account=%d(%s) Status=%d RequestID=%s Body=%s",
+		account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		ProxyID:            opsUpstreamProxyID(account),
+		ProxyName:          opsUpstreamProxyName(account),
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: resp.StatusCode,
+		UpstreamRequestID:  resp.Header.Get("x-request-id"),
+		Kind:               "pool_exhausted_passthrough",
+		Message:            upstreamMsg,
+	})
+	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, "")
+	MarkResponseCommitted(c)
+	if gatewaySSEStarted(c) {
+		errType := strings.TrimSpace(gjson.GetBytes(respBody, "error.type").String())
+		if errType == "" {
+			errType = "api_error"
+		}
+		writeGatewayErrorResponse(c, resp.StatusCode, errType, upstreamMsg)
+	} else {
+		c.Data(resp.StatusCode, "application/json", respBody)
+	}
+	if upstreamMsg == "" {
+		return nil, fmt.Errorf("upstream error: %d (pool_exhausted passthrough)", resp.StatusCode)
+	}
+	return nil, fmt.Errorf("upstream error: %d (pool_exhausted passthrough) message=%s", resp.StatusCode, upstreamMsg)
+}
+
 // rotatedClaudeAccessToken recovers a token rotated while this request was in
 // flight. Compare against the token actually sent, which may have come from the
 // cache rather than the account snapshot. Never refresh or persist credentials
@@ -464,6 +514,19 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
 			})
+		}
+
+		// tappo: vm2api 池空（503 pool_exhausted）是池级确定状态，换号/重试都无意义；
+		// 且 failover 退避重试会在 60s 内向同一上游重发 >5 次相同请求，触发 vm2api
+		// 的重复请求保护（400 duplicate_request_blocked），把真实 503 伪装成误导性 400。
+		// 这里直接原样透传 503 给客户端，不再进入任何重试/failover 分支。
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			peekBody, readErr := s.readUpstreamErrorBody(resp)
+			_ = resp.Body.Close()
+			if readErr == nil && isPoolExhaustedUpstreamResponse(resp.StatusCode, peekBody) {
+				return s.passthroughPoolExhaustedResponse(c, resp, account, peekBody)
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(peekBody))
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken &&
