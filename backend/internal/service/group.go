@@ -40,7 +40,10 @@ type Group struct {
 	WeeklyLimitUSD      *float64
 	MonthlyLimitUSD     *float64
 	FiveHourLimitUSD    *float64 // tappo: 5 小时滚动窗口限额
-	DefaultValidityDays int
+	// tappo: Fable 模型专属限额（7d 与 5h；NULL 或 <=0 表示不单独限制）
+	WeeklyFableLimitUSD   *float64
+	FiveHourFableLimitUSD *float64
+	DefaultValidityDays   int
 
 	// 图片生成计费配置（antigravity 和 gemini 平台使用）
 	AllowImageGeneration         bool

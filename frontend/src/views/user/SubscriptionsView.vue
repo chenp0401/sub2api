@@ -100,8 +100,83 @@
               }}</span>
             </div>
 
-            <!-- tappo: 5 小时用量 -->
-            <div v-if="subscription.group?.five_hour_limit_usd" class="space-y-2">
+            <!-- tappo: 按模型系列拆分 5h / 7d 额度（Fable 池 / 非 Fable 池） -->
+            <template v-if="hasFableQuota(subscription.group)">
+              <div
+                v-for="section in fableQuotaSections(subscription)"
+                :key="section.key"
+                class="space-y-2 rounded-lg border border-gray-100 p-3 dark:border-dark-700"
+              >
+                <div class="text-xs font-semibold text-gray-500 dark:text-dark-400">
+                  {{ section.label }}
+                </div>
+                <!-- 5 小时 -->
+                <div v-if="section.fiveHour.limit > 0" class="space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {{ t('tappo.fiveHour.label') }}
+                    </span>
+                    <span class="text-sm text-gray-500 dark:text-dark-400">
+                      ${{ section.fiveHour.used.toFixed(2) }} / ${{ section.fiveHour.limit.toFixed(2) }}
+                    </span>
+                  </div>
+                  <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                    <div
+                      class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                      :class="getProgressBarClass(section.fiveHour.used, section.fiveHour.limit)"
+                      :style="{
+                        width: getProgressWidth(section.fiveHour.used, section.fiveHour.limit)
+                      }"
+                    ></div>
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-dark-400">
+                    {{
+                      subscription.five_hour_window_start
+                        ? t('userSubscriptions.resetIn', {
+                            time: formatResetTime(subscription.five_hour_window_start, 5)
+                          })
+                        : t('userSubscriptions.windowNotActive')
+                    }}
+                  </p>
+                </div>
+                <!-- 7 天 -->
+                <div v-if="section.weekly.limit > 0" class="space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {{ t('userSubscriptions.weekly') }}
+                    </span>
+                    <span class="text-sm text-gray-500 dark:text-dark-400">
+                      ${{ section.weekly.used.toFixed(2) }} / ${{ section.weekly.limit.toFixed(2) }}
+                    </span>
+                  </div>
+                  <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                    <div
+                      class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                      :class="getProgressBarClass(section.weekly.used, section.weekly.limit)"
+                      :style="{
+                        width: getProgressWidth(section.weekly.used, section.weekly.limit)
+                      }"
+                    ></div>
+                  </div>
+                  <p
+                    v-if="subscription.weekly_window_start"
+                    class="text-xs text-gray-500 dark:text-dark-400"
+                  >
+                    {{
+                      t('userSubscriptions.resetIn', {
+                        time: formatResetTime(subscription.weekly_window_start, 168)
+                      })
+                    }}
+                  </p>
+                </div>
+              </div>
+            </template>
+
+            <!-- tappo: 5 小时用量（未配置 Fable 专属额度时按总量展示） -->
+            <div
+              v-if="subscription.group?.five_hour_limit_usd && !hasFableQuota(subscription.group)"
+              class="space-y-2"
+            >
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   {{ t('tappo.fiveHour.label') }}
@@ -178,7 +253,10 @@
             </div>
 
             <!-- Weekly Usage -->
-            <div v-if="subscription.group?.weekly_limit_usd" class="space-y-2">
+            <div
+              v-if="subscription.group?.weekly_limit_usd && !hasFableQuota(subscription.group)"
+              class="space-y-2"
+            >
               <div class="flex items-center justify-between">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   {{ t('userSubscriptions.weekly') }}
@@ -295,6 +373,7 @@ import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import subscriptionsAPI from '@/api/subscriptions'
 import type { UserSubscription } from '@/types'
+import { buildFableQuotaFromSubscription, hasFableQuota } from '@/utils/tappoFableQuota'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { formatDateTimeToMinute } from '@/utils/format'
@@ -323,6 +402,27 @@ const appStore = useAppStore()
 
 const subscriptions = ref<UserSubscription[]>([])
 const loading = ref(true)
+
+function fableQuotaSections(subscription: UserSubscription) {
+  const snap = buildFableQuotaFromSubscription(subscription)
+  const sections = [
+    {
+      key: 'nonFable',
+      label: t('tappo.fableQuota.nonFable'),
+      fiveHour: snap.nonFable.fiveHour,
+      weekly: snap.nonFable.weekly
+    }
+  ]
+  if (snap.fable) {
+    sections.push({
+      key: 'fable',
+      label: t('tappo.fableQuota.fable'),
+      fiveHour: snap.fable.fiveHour,
+      weekly: snap.fable.weekly
+    })
+  }
+  return sections
+}
 
 function subscriptionHasPeakRate(subscription: UserSubscription): boolean {
   return hasPeakRate(subscription.group)

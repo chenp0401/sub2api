@@ -426,6 +426,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { buildGatewayUrl } from '@/api/client'
 import { formatDateLocalInput } from '@/utils/format'
 import { sanitizeUrl } from '@/utils/url'
+import { buildFableQuotaSnapshot } from '@/utils/tappoFableQuota'
 
 const { t, locale } = useI18n()
 const appStore = useAppStore()
@@ -642,8 +643,43 @@ const ringItems = computed<RingItem[]>(() => {
   } else {
     if (data.subscription) {
       const sub = data.subscription
-      // tappo: 订阅 5 小时限额（five_hour_resets_at 为空表示窗口未开始）
-      if (sub.five_hour_limit_usd != null && sub.five_hour_limit_usd > 0) {
+      // tappo: 按模型系列拆分 5h / 7d（Fable 池 / 非 Fable 池）；未配置 Fable 专属额度时沿用总量
+      const fq = buildFableQuotaSnapshot({
+        five_hour_usage_usd: sub.five_hour_usage_usd,
+        five_hour_limit_usd: sub.five_hour_limit_usd,
+        five_hour_fable_usage_usd: sub.five_hour_fable_usage_usd,
+        five_hour_fable_limit_usd: sub.five_hour_fable_limit_usd,
+        weekly_usage_usd: sub.weekly_usage_usd,
+        weekly_limit_usd: sub.weekly_limit_usd,
+        weekly_fable_usage_usd: sub.weekly_fable_usage_usd,
+        weekly_fable_limit_usd: sub.weekly_fable_limit_usd,
+      })
+      const fableTag = t('tappo.fableQuota.fable')
+      const nonFableTag = t('tappo.fableQuota.nonFable')
+      if (fq.hasFable) {
+        if (fq.nonFable.fiveHour.limit > 0) {
+          const used = fq.nonFable.fiveHour.used
+          const limit = fq.nonFable.fiveHour.limit
+          items.push({
+            title: `${t('keyUsage.limit5h')} · ${nonFableTag}`,
+            pct: Math.min(Math.round((used / limit) * 100), 100),
+            amount: `${usd(used)} / ${usd(limit)}`,
+            iconType: 'clock',
+            resetAt: sub.five_hour_resets_at ?? undefined,
+          })
+        }
+        if (fq.fable && fq.fable.fiveHour.limit > 0) {
+          const used = fq.fable.fiveHour.used
+          const limit = fq.fable.fiveHour.limit
+          items.push({
+            title: `${t('keyUsage.limit5h')} · ${fableTag}`,
+            pct: Math.min(Math.round((used / limit) * 100), 100),
+            amount: `${usd(used)} / ${usd(limit)}`,
+            iconType: 'clock',
+            resetAt: sub.five_hour_resets_at ?? undefined,
+          })
+        }
+      } else if (sub.five_hour_limit_usd != null && sub.five_hour_limit_usd > 0) {
         const used = sub.five_hour_usage_usd ?? 0
         items.push({
           title: t('keyUsage.limit5h'),
@@ -653,9 +689,28 @@ const ringItems = computed<RingItem[]>(() => {
           resetAt: sub.five_hour_resets_at ?? undefined,
         })
       }
-      const limits = [
+      const limits: Array<{ label: string; usage: number; limit: number | null | undefined }> = [
         { label: t('keyUsage.limitDaily'), usage: sub.daily_usage_usd, limit: sub.daily_limit_usd },
-        { label: t('keyUsage.limitWeekly'), usage: sub.weekly_usage_usd, limit: sub.weekly_limit_usd },
+        ...(fq.hasFable
+          ? [
+              {
+                label: `${t('keyUsage.limitWeekly')} · ${nonFableTag}`,
+                usage: fq.nonFable.weekly.used,
+                limit: fq.nonFable.weekly.limit,
+              },
+              {
+                label: `${t('keyUsage.limitWeekly')} · ${fableTag}`,
+                usage: fq.fable?.weekly.used ?? 0,
+                limit: fq.fable?.weekly.limit ?? 0,
+              },
+            ]
+          : [
+              {
+                label: t('keyUsage.limitWeekly'),
+                usage: sub.weekly_usage_usd,
+                limit: sub.weekly_limit_usd,
+              },
+            ]),
         { label: t('keyUsage.limitMonthly'), usage: sub.monthly_usage_usd, limit: sub.monthly_limit_usd },
       ]
       for (const l of limits) {
@@ -753,7 +808,35 @@ const detailRows = computed<DetailRow[]>(() => {
 
     if (data.subscription) {
       const sub = data.subscription
-      if (sub.five_hour_limit_usd > 0) { // tappo: 5 小时限额
+      // tappo: 按模型系列拆分 5h / 7d（Fable 池 / 非 Fable 池）
+      const fq = buildFableQuotaSnapshot({
+        five_hour_usage_usd: sub.five_hour_usage_usd,
+        five_hour_limit_usd: sub.five_hour_limit_usd,
+        five_hour_fable_usage_usd: sub.five_hour_fable_usage_usd,
+        five_hour_fable_limit_usd: sub.five_hour_fable_limit_usd,
+        weekly_usage_usd: sub.weekly_usage_usd,
+        weekly_limit_usd: sub.weekly_limit_usd,
+        weekly_fable_usage_usd: sub.weekly_fable_usage_usd,
+        weekly_fable_limit_usd: sub.weekly_fable_limit_usd,
+      })
+      const fableTag = t('tappo.fableQuota.fable')
+      const nonFableTag = t('tappo.fableQuota.nonFable')
+      if (fq.hasFable) {
+        if (fq.nonFable.fiveHour.limit > 0) {
+          const pct = (fq.nonFable.fiveHour.used / fq.nonFable.fiveHour.limit) * 100
+          rows.push({
+            iconBg: 'bg-amber-500/10', iconColor: 'text-amber-500', iconSvg: ICON_DOLLAR,
+            label: `${t('keyUsage.usedQuota')} (5h · ${nonFableTag})`, value: `${usd(fq.nonFable.fiveHour.used)} / ${usd(fq.nonFable.fiveHour.limit)}`, valueClass: getUsageColor(pct),
+          })
+        }
+        if (fq.fable && fq.fable.fiveHour.limit > 0) {
+          const pct = (fq.fable.fiveHour.used / fq.fable.fiveHour.limit) * 100
+          rows.push({
+            iconBg: 'bg-amber-500/10', iconColor: 'text-amber-500', iconSvg: ICON_DOLLAR,
+            label: `${t('keyUsage.usedQuota')} (5h · ${fableTag})`, value: `${usd(fq.fable.fiveHour.used)} / ${usd(fq.fable.fiveHour.limit)}`, valueClass: getUsageColor(pct),
+          })
+        }
+      } else if (sub.five_hour_limit_usd > 0) { // tappo: 5 小时限额
         const pct = ((sub.five_hour_usage_usd ?? 0) / sub.five_hour_limit_usd) * 100
         rows.push({
           iconBg: 'bg-amber-500/10', iconColor: 'text-amber-500', iconSvg: ICON_DOLLAR,
@@ -767,7 +850,22 @@ const detailRows = computed<DetailRow[]>(() => {
           label: `${t('keyUsage.usedQuota')} (${locale.value === 'zh' ? '日' : 'D'})`, value: `${usd(sub.daily_usage_usd)} / ${usd(sub.daily_limit_usd)}`, valueClass: getUsageColor(pct),
         })
       }
-      if (sub.weekly_limit_usd > 0) {
+      if (fq.hasFable) {
+        if (fq.nonFable.weekly.limit > 0) {
+          const pct = (fq.nonFable.weekly.used / fq.nonFable.weekly.limit) * 100
+          rows.push({
+            iconBg: 'bg-indigo-500/10', iconColor: 'text-indigo-500', iconSvg: ICON_DOLLAR,
+            label: `${t('keyUsage.usedQuota')} (${locale.value === 'zh' ? '7天' : '7D'} · ${nonFableTag})`, value: `${usd(fq.nonFable.weekly.used)} / ${usd(fq.nonFable.weekly.limit)}`, valueClass: getUsageColor(pct),
+          })
+        }
+        if (fq.fable && fq.fable.weekly.limit > 0) {
+          const pct = (fq.fable.weekly.used / fq.fable.weekly.limit) * 100
+          rows.push({
+            iconBg: 'bg-indigo-500/10', iconColor: 'text-indigo-500', iconSvg: ICON_DOLLAR,
+            label: `${t('keyUsage.usedQuota')} (${locale.value === 'zh' ? '7天' : '7D'} · ${fableTag})`, value: `${usd(fq.fable.weekly.used)} / ${usd(fq.fable.weekly.limit)}`, valueClass: getUsageColor(pct),
+          })
+        }
+      } else if (sub.weekly_limit_usd > 0) {
         const pct = (sub.weekly_usage_usd / sub.weekly_limit_usd) * 100
         rows.push({
           iconBg: 'bg-indigo-500/10', iconColor: 'text-indigo-500', iconSvg: ICON_DOLLAR,

@@ -193,6 +193,8 @@ func groupFromServiceBase(g *service.Group) Group {
 		WeeklyLimitUSD:                  g.WeeklyLimitUSD,
 		MonthlyLimitUSD:                 g.MonthlyLimitUSD,
 		FiveHourLimitUSD:                g.FiveHourLimitUSD, // tappo: 5 小时限额
+		WeeklyFableLimitUSD:             g.WeeklyFableLimitUSD,   // tappo: Fable 周限额
+		FiveHourFableLimitUSD:           g.FiveHourFableLimitUSD, // tappo: Fable 5h 限额
 		LongContextPricingEnabled:       g.LongContextPricingEnabled,
 		AllowImageGeneration:            g.AllowImageGeneration,
 		AllowBatchImageGeneration:       g.AllowBatchImageGeneration,
@@ -944,6 +946,9 @@ func userSubscriptionFromServiceBase(sub *service.UserSubscription) UserSubscrip
 		// tappo: 5 小时窗口
 		FiveHourWindowStart: sub.FiveHourWindowStart,
 		FiveHourUsageUSD:    sub.FiveHourUsageUSD,
+		// tappo: Fable 池用量
+		FiveHourFableUsageUSD: sub.FiveHourFableUsageUSD,
+		WeeklyFableUsageUSD:   sub.WeeklyFableUsageUSD,
 	}
 }
 

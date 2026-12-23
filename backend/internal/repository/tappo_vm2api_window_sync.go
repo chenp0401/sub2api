@@ -72,6 +72,7 @@ func (r *userSubscriptionRepository) TappoAdvanceSubscriptionFiveHourWindow(ctx 
 		UPDATE user_subscriptions
 		SET five_hour_window_start = $3,
 			five_hour_usage_usd = CASE WHEN $4 THEN 0 ELSE five_hour_usage_usd END,
+			five_hour_fable_usage_usd = CASE WHEN $4 THEN 0 ELSE five_hour_fable_usage_usd END,
 			updated_at = NOW()
 		WHERE id = $1
 			AND deleted_at IS NULL

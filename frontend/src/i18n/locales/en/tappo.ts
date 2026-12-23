@@ -10,6 +10,10 @@ export default {
     resetQuotaConfirm:
       "Reset the 5-hour, daily, weekly, and monthly usage quota for '{user}'? Usage will be zeroed; the 5-hour window restarts on the next request and the other windows restart from today."
   },
+  fableQuota: {
+    fable: 'Fable models',
+    nonFable: 'Non-Fable models'
+  },
   waffoPancake: {
     providerName: 'Waffo Pancake',
     merchantIdHint: 'Merchant ID from the Waffo Pancake dashboard, e.g. MER_xxx.',

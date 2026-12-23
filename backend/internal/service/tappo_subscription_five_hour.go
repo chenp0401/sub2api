@@ -120,6 +120,7 @@ func tappoNormalizeExpiredFiveHourWindow(sub *UserSubscription, now time.Time) {
 	if _, ok := tappoFiveHourWindowEnd(sub.FiveHourWindowStart, now); !ok {
 		sub.FiveHourWindowStart = nil
 		sub.FiveHourUsageUSD = 0
+		sub.FiveHourFableUsageUSD = 0 // tappo: Fable 池 5h 用量同窗口
 	}
 }
 

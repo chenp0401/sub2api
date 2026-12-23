@@ -402,6 +402,8 @@ func renewedSubscriptionTerm(existingSub *UserSubscription, notes string, starts
 	renewed.MonthlyUsageUSD = 0
 	renewed.FiveHourWindowStart = nil // tappo: 新周期同时清空 5 小时窗口
 	renewed.FiveHourUsageUSD = 0
+	renewed.FiveHourFableUsageUSD = 0 // tappo: Fable 池用量同窗口清零
+	renewed.WeeklyFableUsageUSD = 0
 	renewed.Notes = appendSubscriptionNotes(existingSub.Notes, notes)
 	return &renewed
 }
@@ -794,6 +796,7 @@ func (s *SubscriptionService) ListUserSubscriptions(ctx context.Context, userID 
 	if err != nil {
 		return nil, err
 	}
+	s.tappoFillFableUsage(ctx, subs)
 	normalizeExpiredWindows(subs)
 	normalizeSubscriptionStatus(subs)
 	return subs, nil
@@ -805,8 +808,25 @@ func (s *SubscriptionService) ListActiveUserSubscriptions(ctx context.Context, u
 	if err != nil {
 		return nil, err
 	}
+	s.tappoFillFableUsage(ctx, subs)
 	normalizeExpiredWindows(subs)
 	return subs, nil
+}
+
+// tappoFillFableUsage 批量补齐 Fable 池展示字段（5h/7d 用量与分组 Fable 限额），仅影响返回数据。
+func (s *SubscriptionService) tappoFillFableUsage(ctx context.Context, subs []UserSubscription) {
+	if s == nil || s.userSubRepo == nil || len(subs) == 0 {
+		return
+	}
+	filler, ok := s.userSubRepo.(tappoFableUsageFiller)
+	if !ok {
+		return
+	}
+	ptrs := make([]*UserSubscription, 0, len(subs))
+	for i := range subs {
+		ptrs = append(ptrs, &subs[i])
+	}
+	_ = filler.TappoFillFableUsage(ctx, ptrs)
 }
 
 // ListGroupSubscriptions 获取分组的所有订阅
@@ -816,6 +836,7 @@ func (s *SubscriptionService) ListGroupSubscriptions(ctx context.Context, groupI
 	if err != nil {
 		return nil, nil, err
 	}
+	s.tappoFillFableUsage(ctx, subs)
 	normalizeExpiredWindows(subs)
 	normalizeSubscriptionStatus(subs)
 	return subs, pag, nil
@@ -828,6 +849,7 @@ func (s *SubscriptionService) List(ctx context.Context, page, pageSize int, user
 	if err != nil {
 		return nil, nil, err
 	}
+	s.tappoFillFableUsage(ctx, subs)
 	normalizeExpiredWindows(subs)
 	normalizeSubscriptionStatus(subs)
 	return subs, pag, nil
@@ -851,6 +873,7 @@ func normalizeExpiredWindowsAt(subs []UserSubscription, now time.Time) {
 		if sub.canAutomaticallyResetWeeklyAt(now) {
 			sub.WeeklyWindowStart = nil
 			sub.WeeklyUsageUSD = 0
+			sub.WeeklyFableUsageUSD = 0 // tappo: Fable 池周用量同窗口
 		}
 		// 月窗口过期：清零展示数据
 		if sub.canAutomaticallyResetMonthlyAt(now) {
@@ -1144,6 +1167,12 @@ func (s *SubscriptionService) GetSubscriptionProgress(ctx context.Context, subsc
 		if err != nil {
 			return nil, err
 		}
+	}
+	if filler, ok := s.userSubRepo.(tappoFableUsageFiller); ok {
+		if sub.Group == nil {
+			sub.Group = group
+		}
+		_ = filler.TappoFillFableUsage(ctx, []*UserSubscription{sub})
 	}
 
 	return s.calculateProgress(sub, group), nil

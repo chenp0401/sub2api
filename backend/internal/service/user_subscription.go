@@ -29,6 +29,10 @@ type UserSubscription struct {
 	FiveHourWindowStart *time.Time
 	FiveHourUsageUSD    float64
 
+	// tappo: Fable 池用量（5h 与 7d 分别与总量共用窗口起点；非 Fable 池 = 总量 − Fable）
+	FiveHourFableUsageUSD float64
+	WeeklyFableUsageUSD   float64
+
 	AssignedBy *int64
 	AssignedAt time.Time
 	Notes      string

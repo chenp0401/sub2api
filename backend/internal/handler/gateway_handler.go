@@ -265,6 +265,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	if !h.checkTappoFableWeeklyLimit(c, subscription, reqModel) {
 		return
 	}
+	// tappo: Fable 专属 5 小时限额（仅 Fable 请求）
+	if !h.checkTappoFableFiveHourLimit(c, subscription, reqModel) {
+		return
+	}
 
 	// 非流式：客户端断开后继续等上游跑完并计费，期间保持并发名额（见 prepareNonStreamDisconnectDrain）
 	slotCtx, nonStreamDrain, cleanupNonStreamDrain := h.prepareNonStreamDisconnectDrain(c, reqLog, reqStream)
@@ -2084,19 +2088,25 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 		// 订阅信息可能不在 context 中（/v1/usage 路径跳过了中间件的计费检查）
 		subscription, ok := middleware2.GetSubscriptionFromContext(c)
 		if ok {
-			remaining := h.calculateSubscriptionRemaining(apiKey.Group, subscription)
+			// tappo: 补齐 Fable 池展示字段（5h/7d 用量与分组限额）；只影响本次响应，不改缓存/库
+			subWithFable := *subscription
+			subWithFable.Group = apiKey.Group
+			if h.billingCacheService != nil {
+				h.billingCacheService.TappoFillFableUsage(c.Request.Context(), []*service.UserSubscription{&subWithFable})
+			}
+			remaining := h.calculateSubscriptionRemaining(apiKey.Group, &subWithFable)
 			resp["remaining"] = remaining
 			resp["subscription"] = gin.H{
-				"daily_usage_usd":     subscription.DailyUsageUSD,
-				"weekly_usage_usd":    subscription.WeeklyUsageUSD,
-				"monthly_usage_usd":   subscription.MonthlyUsageUSD,
+				"daily_usage_usd":     subWithFable.DailyUsageUSD,
+				"weekly_usage_usd":    subWithFable.WeeklyUsageUSD,
+				"monthly_usage_usd":   subWithFable.MonthlyUsageUSD,
 				"daily_limit_usd":     apiKey.Group.DailyLimitUSD,
 				"weekly_limit_usd":    apiKey.Group.WeeklyLimitUSD,
 				"monthly_limit_usd":   apiKey.Group.MonthlyLimitUSD,
-				"weekly_window_start": subscription.WeeklyWindowStart,
-				"expires_at":          subscription.ExpiresAt,
+				"weekly_window_start": subWithFable.WeeklyWindowStart,
+				"expires_at":          subWithFable.ExpiresAt,
 			}
-			tappoAddFiveHourUsage(resp, apiKey.Group, subscription) // tappo: 5 小时限额
+			tappoAddFiveHourUsage(resp, apiKey.Group, &subWithFable) // tappo: 5 小时限额 + Fable 池
 		}
 
 		if usageData != nil {
@@ -2495,6 +2505,10 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 
 	// tappo: Fable 专属周限额（仅 Fable 请求）
 	if !h.checkTappoFableWeeklyLimit(c, subscription, parsedReq.Model) {
+		return
+	}
+	// tappo: Fable 专属 5 小时限额（仅 Fable 请求）
+	if !h.checkTappoFableFiveHourLimit(c, subscription, parsedReq.Model) {
 		return
 	}
 

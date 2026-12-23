@@ -26,6 +26,12 @@ type SubscriptionSummaryItem struct {
 	// tappo: 5 小时限额
 	FiveHourUsedUSD  float64 `json:"five_hour_used_usd,omitempty"`
 	FiveHourLimitUSD float64 `json:"five_hour_limit_usd,omitempty"`
+
+	// tappo: Fable 池限额（5h/7d）
+	FiveHourFableUsedUSD  float64 `json:"five_hour_fable_used_usd,omitempty"`
+	FiveHourFableLimitUSD float64 `json:"five_hour_fable_limit_usd,omitempty"`
+	WeeklyFableUsedUSD    float64 `json:"weekly_fable_used_usd,omitempty"`
+	WeeklyFableLimitUSD   float64 `json:"weekly_fable_limit_usd,omitempty"`
 }
 
 // SubscriptionProgressInfo represents subscription with progress info
@@ -170,8 +176,16 @@ func (h *SubscriptionHandler) GetSummary(c *gin.Context) {
 			if sub.Group.FiveHourLimitUSD != nil { // tappo: 5 小时限额
 				item.FiveHourLimitUSD = *sub.Group.FiveHourLimitUSD
 			}
+			if sub.Group.FiveHourFableLimitUSD != nil { // tappo: Fable 5h 限额
+				item.FiveHourFableLimitUSD = *sub.Group.FiveHourFableLimitUSD
+			}
+			if sub.Group.WeeklyFableLimitUSD != nil { // tappo: Fable 周限额
+				item.WeeklyFableLimitUSD = *sub.Group.WeeklyFableLimitUSD
+			}
 		}
 		item.FiveHourUsedUSD = sub.FiveHourUsageUSD // tappo: 5 小时限额（列表已把结束的窗口清零）
+		item.FiveHourFableUsedUSD = sub.FiveHourFableUsageUSD
+		item.WeeklyFableUsedUSD = sub.WeeklyFableUsageUSD
 
 		// Format expiration time
 		if !sub.ExpiresAt.IsZero() {

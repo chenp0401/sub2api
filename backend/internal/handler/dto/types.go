@@ -108,7 +108,10 @@ type Group struct {
 	WeeklyLimitUSD            *float64 `json:"weekly_limit_usd"`
 	MonthlyLimitUSD           *float64 `json:"monthly_limit_usd"`
 	FiveHourLimitUSD          *float64 `json:"five_hour_limit_usd"` // tappo: 5 小时限额
-	LongContextPricingEnabled bool     `json:"long_context_pricing_enabled"`
+	// tappo: Fable 模型专属限额（7d / 5h；NULL 表示未配置）
+	WeeklyFableLimitUSD   *float64 `json:"weekly_fable_limit_usd"`
+	FiveHourFableLimitUSD *float64 `json:"five_hour_fable_limit_usd"`
+	LongContextPricingEnabled bool `json:"long_context_pricing_enabled"`
 
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration         bool    `json:"allow_image_generation"`
@@ -786,6 +789,10 @@ type UserSubscription struct {
 	// tappo: 5 小时窗口（窗口已结束时列表接口返回 null / 0）
 	FiveHourWindowStart *time.Time `json:"five_hour_window_start"`
 	FiveHourUsageUSD    float64    `json:"five_hour_usage_usd"`
+
+	// tappo: Fable 池用量（5h/7d 与总量共用窗口；非 Fable 池 = 总量 − Fable）
+	FiveHourFableUsageUSD float64 `json:"five_hour_fable_usage_usd"`
+	WeeklyFableUsageUSD   float64 `json:"weekly_fable_usage_usd"`
 
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`

@@ -9,6 +9,10 @@ export default {
     resetQuotaConfirm:
       "确定要重置 '{user}' 的 5 小时、每日、每周和每月用量配额吗？用量将归零，5 小时窗口在下次请求时重新开始，其余窗口从今天开始重新计算。"
   },
+  fableQuota: {
+    fable: 'Fable 系列',
+    nonFable: '非 Fable 系列'
+  },
   waffoPancake: {
     providerName: 'Waffo Pancake',
     merchantIdHint: 'Waffo Pancake 后台的商户 ID，形如 MER_xxx。',

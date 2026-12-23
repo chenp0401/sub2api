@@ -593,6 +593,8 @@ export interface Group {
   weekly_limit_usd: number | null
   monthly_limit_usd: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
+  five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled: boolean
   // 图片生成计费配置
   allow_image_generation: boolean
@@ -822,6 +824,8 @@ export interface CreateGroupRequest {
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
+  five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled?: boolean
   force_openai_fast?: boolean
   force_openai_ultrafast?: boolean
@@ -892,6 +896,8 @@ export interface UpdateGroupRequest {
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
+  five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled?: boolean
   force_openai_fast?: boolean
   force_openai_ultrafast?: boolean
@@ -2222,6 +2228,9 @@ export interface UserSubscription {
   // tappo: 5 小时窗口（列表接口已把结束的窗口清零）
   five_hour_usage_usd?: number
   five_hour_window_start?: string | null
+  // tappo: Fable 池用量（非 Fable 池 = 总量 − Fable 池）
+  five_hour_fable_usage_usd?: number
+  weekly_fable_usage_usd?: number
   created_at: string
   updated_at: string
   revoked_at?: string | null
