@@ -223,6 +223,11 @@ func (s *UserSubscription) CheckWeeklyLimit(group *Group, additionalCost float64
 	if !group.HasWeeklyLimit() {
 		return true
 	}
+	// tappo: 启用 Fable 分池后，周限额按模型交由网关分池校验（Fable 池 / 非 Fable 池），
+	// 总量周限不再直接拦截：weekly_usage_usd 含 Fable 用量，会把仍有余额的 Fable 桶连带拒掉。
+	if tappoFableWeeklySplitEnabled(group) {
+		return true
+	}
 	return s.WeeklyUsageUSD+additionalCost <= *group.WeeklyLimitUSD
 }
 

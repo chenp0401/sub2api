@@ -82,6 +82,10 @@ func (s *UserSubscription) CheckFiveHourLimitAt(group *Group, additionalCost flo
 	if !group.HasFiveHourLimit() {
 		return true
 	}
+	// tappo: 启用 Fable 分池后，5 小时限额按模型交由网关分池校验，总量 5 小时限不再直接拦截。
+	if tappoFableFiveHourSplitEnabled(group) {
+		return true
+	}
 	return s.FiveHourUsageAt(now)+additionalCost <= *group.FiveHourLimitUSD
 }
 
@@ -98,6 +102,10 @@ func (d *subscriptionCacheData) tappoCheckFiveHourExhausted(group *Group, now ti
 	if !group.HasFiveHourLimit() {
 		return nil
 	}
+	// tappo: 启用 Fable 分池后，总量 5 小时限不再拦截（由网关分池校验接管）。
+	if tappoFableFiveHourSplitEnabled(group) {
+		return nil
+	}
 	if tappoFiveHourUsageAt(d.FiveHourUsage, d.FiveHourWindowStart, now) >= *group.FiveHourLimitUSD {
 		return tappoFiveHourLimitError(d.FiveHourWindowStart, now)
 	}
@@ -107,6 +115,10 @@ func (d *subscriptionCacheData) tappoCheckFiveHourExhausted(group *Group, now ti
 // tappoCheckFiveHourCovers 与 checkFixedChargeSubscription 中日/周/月的判断一致：剩余额度须覆盖 pending。
 func (d *subscriptionCacheData) tappoCheckFiveHourCovers(group *Group, pending float64, now time.Time) error {
 	if !group.HasFiveHourLimit() {
+		return nil
+	}
+	// tappo: 启用 Fable 分池后，总量 5 小时限不再拦截（由网关分池校验接管）。
+	if tappoFableFiveHourSplitEnabled(group) {
 		return nil
 	}
 	if tappoFiveHourUsageAt(d.FiveHourUsage, d.FiveHourWindowStart, now)+pending > *group.FiveHourLimitUSD {

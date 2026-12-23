@@ -864,7 +864,8 @@ func (s *BillingCacheService) checkFixedChargeSubscription(ctx context.Context, 
 	if group.HasDailyLimit() && subData.DailyUsage+pending > *group.DailyLimitUSD {
 		return ErrDailyLimitExceeded
 	}
-	if group.HasWeeklyLimit() && subData.WeeklyUsage+pending > *group.WeeklyLimitUSD {
+	// tappo: 启用 Fable 分池后，总量周限不再拦截（由网关按 Fable / 非 Fable 池校验）。
+	if group.HasWeeklyLimit() && !tappoFableWeeklySplitEnabled(group) && subData.WeeklyUsage+pending > *group.WeeklyLimitUSD {
 		return ErrWeeklyLimitExceeded
 	}
 	if group.HasMonthlyLimit() && subData.MonthlyUsage+pending > *group.MonthlyLimitUSD {
@@ -1085,7 +1086,8 @@ func (s *BillingCacheService) checkSubscriptionEligibility(ctx context.Context, 
 		return ErrDailyLimitExceeded
 	}
 
-	if group.HasWeeklyLimit() && subData.WeeklyUsage >= *group.WeeklyLimitUSD {
+	// tappo: 启用 Fable 分池后，总量周限不再拦截（由网关按 Fable / 非 Fable 池校验）。
+	if group.HasWeeklyLimit() && !tappoFableWeeklySplitEnabled(group) && subData.WeeklyUsage >= *group.WeeklyLimitUSD {
 		return ErrWeeklyLimitExceeded
 	}
 
