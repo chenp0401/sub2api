@@ -390,7 +390,9 @@ func (s *APIKeyService) snapshotFromAPIKey(ctx context.Context, apiKey *APIKey) 
 			DailyLimitUSD:                   apiKey.Group.DailyLimitUSD,
 			WeeklyLimitUSD:                  apiKey.Group.WeeklyLimitUSD,
 			MonthlyLimitUSD:                 apiKey.Group.MonthlyLimitUSD,
-			FiveHourLimitUSD:                apiKey.Group.FiveHourLimitUSD, // tappo: 5 小时限额
+			FiveHourLimitUSD:                apiKey.Group.FiveHourLimitUSD,      // tappo: 5 小时限额
+			WeeklyFableLimitUSD:             apiKey.Group.WeeklyFableLimitUSD,   // tappo: Fable 周限额
+			FiveHourFableLimitUSD:           apiKey.Group.FiveHourFableLimitUSD, // tappo: Fable 5 小时限额
 			AllowImageGeneration:            apiKey.Group.AllowImageGeneration,
 			AllowBatchImageGeneration:       apiKey.Group.AllowBatchImageGeneration,
 			ImageCountBilling:               apiKey.Group.ImageCountBilling,
@@ -497,7 +499,9 @@ func (s *APIKeyService) snapshotToAPIKey(key string, snapshot *APIKeyAuthSnapsho
 			DailyLimitUSD:                   snapshot.Group.DailyLimitUSD,
 			WeeklyLimitUSD:                  snapshot.Group.WeeklyLimitUSD,
 			MonthlyLimitUSD:                 snapshot.Group.MonthlyLimitUSD,
-			FiveHourLimitUSD:                snapshot.Group.FiveHourLimitUSD, // tappo: 5 小时限额
+			FiveHourLimitUSD:                snapshot.Group.FiveHourLimitUSD,      // tappo: 5 小时限额
+			WeeklyFableLimitUSD:             snapshot.Group.WeeklyFableLimitUSD,   // tappo: Fable 周限额
+			FiveHourFableLimitUSD:           snapshot.Group.FiveHourFableLimitUSD, // tappo: Fable 5 小时限额
 			AllowImageGeneration:            snapshot.Group.AllowImageGeneration,
 			AllowBatchImageGeneration:       snapshot.Group.AllowBatchImageGeneration,
 			ImageCountBilling:               snapshot.Group.ImageCountBilling,

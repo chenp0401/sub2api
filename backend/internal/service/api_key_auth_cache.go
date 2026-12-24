@@ -70,7 +70,9 @@ type APIKeyAuthGroupSnapshot struct {
 	DailyLimitUSD                   *float64                      `json:"daily_limit_usd,omitempty"`
 	WeeklyLimitUSD                  *float64                      `json:"weekly_limit_usd,omitempty"`
 	MonthlyLimitUSD                 *float64                      `json:"monthly_limit_usd,omitempty"`
-	FiveHourLimitUSD                *float64                      `json:"five_hour_limit_usd,omitempty"` // tappo: 5 小时限额
+	FiveHourLimitUSD                *float64                      `json:"five_hour_limit_usd,omitempty"`       // tappo: 5 小时限额
+	WeeklyFableLimitUSD             *float64                      `json:"weekly_fable_limit_usd,omitempty"`    // tappo: Fable 周限额
+	FiveHourFableLimitUSD           *float64                      `json:"five_hour_fable_limit_usd,omitempty"` // tappo: Fable 5 小时限额
 	AllowImageGeneration            bool                          `json:"allow_image_generation"`
 	AllowBatchImageGeneration       bool                          `json:"allow_batch_image_generation"`
 	ImageCountBilling               bool                          `json:"image_count_billing"`
