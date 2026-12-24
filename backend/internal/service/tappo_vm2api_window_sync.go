@@ -39,6 +39,13 @@ import (
 //     （首次对齐前 / 异常状态）时，把起点设为 reset_5h - 5h 并清零用量。该操作天然只生效一次：
 //     归位后窗口即过期，之后新开的窗口起点必然晚于 reset_5h，不再满足条件。
 //
+// tappo: 官方用量清零检测（重置卡）：面板还上报 utilization_5h / utilization_7d / utilization_7d_oi
+// （0..1 的官方桶利用率）。每轮把快照持久化到 tappo_vm2api_window_sync_state，下一轮比较：
+// 任一周桶利用率从 ≥1% 掉回 0（重置卡 redeem 会立即清 five_hour / seven_day / seven_day_oi，
+// 但 reset_7d 不变；官方周窗口自然轮转也会归零）时，把该分组订阅对应的周 / 周 Fable / 5 小时
+// 用量清零（窗口起点不动，后续对齐逻辑幂等）。基线 <1% 的面板显示本来就是 0，不参与比较，
+// 避免把小额用量误清零。
+//
 // 未配置环境变量时完全不启动协程，不影响上游默认行为。
 
 const (
@@ -110,6 +117,59 @@ type tappoWindowSyncTargetsConfig struct {
 type tappoVM2APIWindowResets struct {
 	Reset5h string
 	Reset7d string
+	// 官方利用率快照（0..1）：用于识别「重置卡」等官方用量清零事件。
+	// 面板未上报这些字段时 HasUtil 为 false，跳过清零检测（兼容旧面板/测试桩）。
+	HasUtil  bool
+	Util5h   float64
+	Util7d   float64
+	Util7dOi float64
+}
+
+// tappoWindowSyncStateStore 由 repository 的订阅仓储实现：持久化每 VM 最近一次观察到的
+// 官方利用率快照，使重置卡清零检测在进程重启后仍能工作。
+type tappoWindowSyncStateStore interface {
+	TappoGetWindowSyncState(ctx context.Context, vmID string) (TappoWindowSyncState, bool, error)
+	TappoUpsertWindowSyncState(ctx context.Context, state TappoWindowSyncState) error
+}
+
+// tappoWindowSyncUsageResetter 由 repository 的订阅仓储实现：按官方清零事件清掉订阅对应
+// 用量字段（窗口起点保持不变）。
+type tappoWindowSyncUsageResetter interface {
+	TappoClearSubscriptionUsageForWindowSync(ctx context.Context, subscriptionID int64, weekly, weeklyFable, fiveHour bool) (bool, error)
+}
+
+// TappoWindowSyncState 是每 VM 最近一次官方利用率快照（0..1，含 reset_7d）。
+type TappoWindowSyncState struct {
+	VMID     string
+	Util5h   float64
+	Util7d   float64
+	Util7dOi float64
+	Reset7d  *time.Time
+}
+
+// tappoOfficialClearedPrevMinUtil 是判定「官方用量被清零」前一次快照的最小利用率（1%）。
+// 官方利用率按 1% 步进取整，低于 1% 的用量本来就显示为 0，无法也不需要通过清零检测处理。
+const tappoOfficialClearedPrevMinUtil = 0.01
+
+// tappoDetectOfficialUsageCleared 比较前后两次官方利用率快照，判断哪些窗口的官方用量
+// 被清回 0（重置卡 redeem 会立即清 five_hour / seven_day / seven_day_oi，但 reset_7d /
+// reset_5h 可能不变；官方周窗口自然轮转也会让利用率归零，同样应当清零订阅用量）。
+func tappoDetectOfficialUsageCleared(prev, cur TappoWindowSyncState) (weekly, weeklyFable, fiveHour bool) {
+	weekly = prev.Util7d >= tappoOfficialClearedPrevMinUtil && cur.Util7d == 0
+	weeklyFable = prev.Util7dOi >= tappoOfficialClearedPrevMinUtil && cur.Util7dOi == 0
+	fiveHour = prev.Util5h >= tappoOfficialClearedPrevMinUtil && cur.Util5h == 0
+	return weekly, weeklyFable, fiveHour
+}
+
+// tappoWindowSyncStateChanged 判断两次官方利用率快照是否需要落库（浮点按原值比较即可，面板值稳定）。
+func tappoWindowSyncStateChanged(prev, cur TappoWindowSyncState) bool {
+	if prev.Util5h != cur.Util5h || prev.Util7d != cur.Util7d || prev.Util7dOi != cur.Util7dOi {
+		return true
+	}
+	if prev.Reset7d == nil || cur.Reset7d == nil {
+		return (prev.Reset7d == nil) != (cur.Reset7d == nil)
+	}
+	return !prev.Reset7d.Equal(*cur.Reset7d)
 }
 
 func tappoEnvBool(name string) bool {
@@ -320,7 +380,44 @@ func (s *SubscriptionService) syncTappoVM2APIWindows(ctx context.Context, client
 	reset5h, ok5 := tappoParseVM2APIReset(resets.Reset5h, TappoFiveHourWindow, now)
 	reset7d, ok7 := tappoParseVM2APIReset(resets.Reset7d, tappoWeeklyWindow, now)
 	past5h, past5hOK := tappoParseVM2APIPastReset(resets.Reset5h, now)
-	if !ok5 && !ok7 && !past5hOK {
+	// tappo: 官方利用率快照比较（识别重置卡/官方用量清零）单独于 reset 时间对齐：
+	// 重置卡不会移动 reset_7d，清 5h 后 reset_5h 也可能为空，不能依赖 reset 合法才处理。
+	hasUtilState := false
+	var (
+		prevState     TappoWindowSyncState
+		hasPrevState  bool
+		curState      TappoWindowSyncState
+		stateStore    tappoWindowSyncStateStore
+		clearWeekly   bool
+		clearFable    bool
+		clearFiveHour bool
+	)
+	if resets.HasUtil {
+		if store, ok := s.userSubRepo.(tappoWindowSyncStateStore); ok {
+			curState = TappoWindowSyncState{
+				VMID:     cfg.VMID,
+				Util5h:   resets.Util5h,
+				Util7d:   resets.Util7d,
+				Util7dOi: resets.Util7dOi,
+			}
+			if reset7dRaw, ok := tappoParseResetTimestamp(resets.Reset7d); ok {
+				curState.Reset7d = &reset7dRaw
+			}
+			prev, found, err := store.TappoGetWindowSyncState(ctx, cfg.VMID)
+			if err != nil {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: load window sync state (vm=%s) failed: %v", cfg.VMID, err)
+			} else {
+				stateStore = store
+				hasUtilState = true
+				prevState = prev
+				hasPrevState = found
+				if found {
+					clearWeekly, clearFable, clearFiveHour = tappoDetectOfficialUsageCleared(prevState, curState)
+				}
+			}
+		}
+	}
+	if !ok5 && !ok7 && !past5hOK && !(resets.HasUtil && hasUtilState) {
 		return "", nil
 	}
 
@@ -335,12 +432,38 @@ func (s *SubscriptionService) syncTappoVM2APIWindows(ctx context.Context, client
 
 	expired5hStart := past5h.Add(-TappoFiveHourWindow)
 	var (
-		changed5h      int
-		changed7d      int
-		expired5hCount int
+		changed5h       int
+		changed7d       int
+		expired5hCount  int
+		clearedWeekly   int
+		clearedFable    int
+		clearedFiveHour int
 	)
 	for _, row := range rows {
 		rowChanged := false
+
+		// 官方用量被清零（重置卡或周窗口自然重置）：先把订阅对应用量归零。
+		// 窗口起点保持不变，后续对齐逻辑照常跑（幂等）。
+		if clearWeekly || clearFable || clearFiveHour {
+			if resetter, ok := s.userSubRepo.(tappoWindowSyncUsageResetter); ok {
+				updated, err := resetter.TappoClearSubscriptionUsageForWindowSync(ctx, row.ID, clearWeekly, clearFable, clearFiveHour)
+				if err != nil {
+					return "", fmt.Errorf("clear official-reset usage for subscription %d: %w", row.ID, err)
+				}
+				if updated {
+					rowChanged = true
+					if clearWeekly {
+						clearedWeekly++
+					}
+					if clearFable {
+						clearedFable++
+					}
+					if clearFiveHour {
+						clearedFiveHour++
+					}
+				}
+			}
+		}
 
 		if ok5 {
 			newStart, resetUsage, changed := tappoAlignSubscriptionWindow(row.FiveHourWindowStart, now, reset5h, TappoFiveHourWindow)
@@ -394,7 +517,16 @@ func (s *SubscriptionService) syncTappoVM2APIWindows(ctx context.Context, client
 		}
 	}
 
-	if changed5h == 0 && changed7d == 0 {
+	// 持久化本轮官方利用率快照（仅变化时写入），供下一轮比较检测官方清零事件。
+	if hasUtilState {
+		if !hasPrevState || tappoWindowSyncStateChanged(prevState, curState) {
+			if err := stateStore.TappoUpsertWindowSyncState(ctx, curState); err != nil {
+				logger.LegacyPrintf("service.tappo_window_sync", "Warning: persist window sync state (vm=%s) failed: %v", cfg.VMID, err)
+			}
+		}
+	}
+
+	if changed5h == 0 && changed7d == 0 && clearedWeekly == 0 && clearedFable == 0 && clearedFiveHour == 0 {
 		return "", nil
 	}
 	parts := make([]string, 0, 4)
@@ -404,8 +536,12 @@ func (s *SubscriptionService) syncTappoVM2APIWindows(ctx context.Context, client
 	if ok7 {
 		parts = append(parts, "reset_7d="+reset7d.Format(time.RFC3339))
 	}
-	return fmt.Sprintf("vm2api window sync applied (vm=%s groups=%v): %s; updated 5h=%d (expired=%d) weekly=%d",
-		cfg.VMID, cfg.GroupIDs, strings.Join(parts, " "), changed5h, expired5hCount, changed7d), nil
+	summary := fmt.Sprintf("vm2api window sync applied (vm=%s groups=%v): %s; updated 5h=%d (expired=%d) weekly=%d",
+		cfg.VMID, cfg.GroupIDs, strings.Join(parts, " "), changed5h, expired5hCount, changed7d)
+	if clearedWeekly > 0 || clearedFable > 0 || clearedFiveHour > 0 {
+		summary += fmt.Sprintf("; official-reset cleared weekly=%d fableWeekly=%d fiveHour=%d", clearedWeekly, clearedFable, clearedFiveHour)
+	}
+	return summary, nil
 }
 
 // tappoAlignSubscriptionWindow 计算订阅窗口起点如何对齐到 vm2api 的窗口起点。
@@ -485,6 +621,10 @@ type tappoVM2APIVMWindowPayload struct {
 		VM struct {
 			Reset5h string `json:"reset_5h"`
 			Reset7d string `json:"reset_7d"`
+			// 官方利用率快照（0..1）；字段缺失或为 null 时跳过清零检测。
+			Util5h   *float64 `json:"utilization_5h"`
+			Util7d   *float64 `json:"utilization_7d"`
+			Util7dOi *float64 `json:"utilization_7d_oi"`
 		} `json:"vm"`
 	} `json:"data"`
 }
@@ -521,8 +661,19 @@ func fetchTappoVM2APIWindowResets(ctx context.Context, client *http.Client, cfg 
 	if !payload.OK {
 		return tappoVM2APIWindowResets{}, errors.New("vm2api panel response ok=false")
 	}
-	return tappoVM2APIWindowResets{
+	out := tappoVM2APIWindowResets{
 		Reset5h: payload.Data.VM.Reset5h,
 		Reset7d: payload.Data.VM.Reset7d,
-	}, nil
+	}
+	if payload.Data.VM.Util5h != nil && payload.Data.VM.Util7d != nil {
+		out.HasUtil = true
+		out.Util5h = *payload.Data.VM.Util5h
+		out.Util7d = *payload.Data.VM.Util7d
+		if payload.Data.VM.Util7dOi != nil {
+			out.Util7dOi = *payload.Data.VM.Util7dOi
+		} else {
+			out.Util7dOi = out.Util7d
+		}
+	}
+	return out, nil
 }
