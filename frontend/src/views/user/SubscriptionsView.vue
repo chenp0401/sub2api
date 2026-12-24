@@ -129,13 +129,22 @@
                       }"
                     ></div>
                   </div>
-                  <p class="text-xs text-gray-500 dark:text-dark-400">
+                  <p
+                    class="text-xs"
+                    :class="
+                      section.fiveHour.blocked
+                        ? 'text-red-500 dark:text-red-400'
+                        : 'text-gray-500 dark:text-dark-400'
+                    "
+                  >
                     {{
-                      subscription.five_hour_window_start
-                        ? t('userSubscriptions.resetIn', {
-                            time: formatResetTime(subscription.five_hour_window_start, 5)
-                          })
-                        : t('userSubscriptions.windowNotActive')
+                      section.fiveHour.blocked
+                        ? t('tappo.fableQuota.weeklyBlocked')
+                        : subscription.five_hour_window_start
+                          ? t('userSubscriptions.resetIn', {
+                              time: formatResetTime(subscription.five_hour_window_start, 5)
+                            })
+                          : t('userSubscriptions.windowNotActive')
                     }}
                   </p>
                 </div>

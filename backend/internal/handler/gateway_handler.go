@@ -2161,6 +2161,10 @@ func (h *GatewayHandler) usageUnrestricted(c *gin.Context, ctx context.Context, 
 // 1. 如果日/周/月任一限额达到100%，返回0
 // 2. 否则返回所有已配置周期中剩余额度的最小值
 func (h *GatewayHandler) calculateSubscriptionRemaining(group *service.Group, sub *service.UserSubscription) float64 {
+	// tappo: 启用 Fable 分池后按系列分别计算剩余可消费额度（避免非 Fable 池超支把 remaining 误显示为 0）
+	if group != nil && sub != nil && (service.TappoWeeklySplitEnabled(group) || service.TappoFiveHourSplitEnabled(group)) {
+		return service.TappoFableSplitRemainingUSD(group, sub, time.Now())
+	}
 	var remainingValues []float64
 
 	// 检查日限额
@@ -2870,6 +2874,10 @@ func billingErrorDetails(err error) (status int, code, message string, retryAfte
 	}
 	// tappo: Fable 专属周限额同样映射 429 + Retry-After（周窗口结束时间）
 	if errors.Is(err, service.ErrFableWeeklyLimitExceeded) {
+		return http.StatusTooManyRequests, "rate_limit_exceeded", pkgerrors.Message(err), extractQuotaResetSeconds(err)
+	}
+	// tappo: Fable 专属 5 小时限额同样映射 429 + Retry-After（5h 窗口结束时间，tappo.7 补齐此前漏映射）
+	if errors.Is(err, service.ErrFableFiveHourLimitExceeded) {
 		return http.StatusTooManyRequests, "rate_limit_exceeded", pkgerrors.Message(err), extractQuotaResetSeconds(err)
 	}
 	// tappo: 非 Fable 周/5 小时限额（= 总量池 − Fable 池）同样映射 429 + Retry-After（窗口结束时间）

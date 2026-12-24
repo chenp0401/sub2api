@@ -1141,6 +1141,11 @@ type SubscriptionProgress struct {
 	Weekly        *UsageWindowProgress `json:"weekly,omitempty"`
 	Monthly       *UsageWindowProgress `json:"monthly,omitempty"`
 	FiveHour      *UsageWindowProgress `json:"five_hour,omitempty"` // tappo: 5 小时限额
+	// tappo: Fable / 非 Fable 分池进度（仅启用分池时填充；上方 Weekly/FiveHour 保持总量口径兼容）
+	WeeklyNonFable   *UsageWindowProgress `json:"weekly_non_fable,omitempty"`
+	WeeklyFable      *UsageWindowProgress `json:"weekly_fable,omitempty"`
+	FiveHourNonFable *UsageWindowProgress `json:"five_hour_non_fable,omitempty"`
+	FiveHourFable    *UsageWindowProgress `json:"five_hour_fable,omitempty"`
 }
 
 // UsageWindowProgress 使用窗口进度
@@ -1269,6 +1274,8 @@ func (s *SubscriptionService) calculateProgress(sub *UserSubscription, group *Gr
 	}
 
 	progress.FiveHour = tappoFiveHourProgress(sub, group, time.Now()) // tappo: 5 小时进度
+	// tappo: Fable / 非 Fable 分池进度（启用分池时填充）
+	tappoFillSeriesProgress(progress, sub, group)
 
 	return progress
 }

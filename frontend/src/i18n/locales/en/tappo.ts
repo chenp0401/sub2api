@@ -12,7 +12,8 @@ export default {
   },
   fableQuota: {
     fable: 'Fable models',
-    nonFable: 'Non-Fable models'
+    nonFable: 'Non-Fable models',
+    weeklyBlocked: 'Weekly quota exhausted — 5h quota unavailable'
   },
   waffoPancake: {
     providerName: 'Waffo Pancake',

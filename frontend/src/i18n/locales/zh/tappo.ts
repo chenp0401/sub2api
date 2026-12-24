@@ -11,7 +11,8 @@ export default {
   },
   fableQuota: {
     fable: 'Fable 系列',
-    nonFable: '非 Fable 系列'
+    nonFable: '非 Fable 系列',
+    weeklyBlocked: '周限已满，5h 额度暂不可用'
   },
   waffoPancake: {
     providerName: 'Waffo Pancake',

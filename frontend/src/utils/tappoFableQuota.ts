@@ -1,16 +1,15 @@
-// tappo: 按模型系列拆分订阅额度（Fable 池 / 非 Fable 池 各一套 5h + 7d）。
-// 后端口径：groups.five_hour_limit_usd / weekly_limit_usd 为总量池，groups.five_hour_fable_limit_usd /
-// weekly_fable_limit_usd 为 Fable 专属池；非 Fable 池 = 总量 − Fable 池（不小于 0）。
 import type { Group, UserSubscription } from '@/types'
 
-export interface QuotaWindowPair {
+export interface FableQuotaWindow {
   used: number
   limit: number
+  /** tappo: 该系列周额度已满 → 5h 额度显示为满（不可用） */
+  blocked?: boolean
 }
 
 export interface FableQuotaGroup {
-  fiveHour: QuotaWindowPair
-  weekly: QuotaWindowPair
+  fiveHour: FableQuotaWindow
+  weekly: FableQuotaWindow
 }
 
 export interface FableQuotaSnapshot {
@@ -40,6 +39,23 @@ export function hasFableQuota(group: Group | null | undefined): boolean {
   return positive(group.weekly_fable_limit_usd) > 0 || positive(group.five_hour_fable_limit_usd) > 0
 }
 
+/**
+ * tappo: 某系列周额度已满时，把该系列 5h 显示为「满」（2026-12-24 规则：
+ * 7 天额度满了则该系列 5h 也一直视为满，直到周额度重置；实际请求同样由周限闸拦截）。
+ */
+function applyWeeklyBlock(series: FableQuotaGroup): FableQuotaGroup {
+  if (series.weekly.limit > 0 && series.weekly.used >= series.weekly.limit) {
+    if (series.fiveHour.limit > 0) {
+      return {
+        weekly: series.weekly,
+        fiveHour: { used: series.fiveHour.limit, limit: series.fiveHour.limit, blocked: true }
+      }
+    }
+    return { weekly: series.weekly, fiveHour: { ...series.fiveHour, blocked: true } }
+  }
+  return series
+}
+
 /** 用扁平字段构造 Fable / 非 Fable 两池快照（同时适用于 /subscriptions 与 /v1/usage 响应）。 */
 export function buildFableQuotaSnapshot(input: FlatSubscriptionQuotaInput): FableQuotaSnapshot {
   const total5hUsed = positive(input.five_hour_usage_usd)
@@ -57,12 +73,12 @@ export function buildFableQuotaSnapshot(input: FlatSubscriptionQuotaInput): Fabl
   return {
     hasFable,
     fable: hasFable
-      ? {
+      ? applyWeeklyBlock({
           fiveHour: { used: fable5hUsed, limit: fable5hLimit },
           weekly: { used: fable7dUsed, limit: fable7dLimit }
-        }
+        })
       : null,
-    nonFable: {
+    nonFable: applyWeeklyBlock({
       fiveHour: {
         used: Math.max(total5hUsed - fable5hUsed, 0),
         limit: Math.max(total5hLimit - fable5hLimit, 0)
@@ -71,7 +87,7 @@ export function buildFableQuotaSnapshot(input: FlatSubscriptionQuotaInput): Fabl
         used: Math.max(total7dUsed - fable7dUsed, 0),
         limit: Math.max(total7dLimit - fable7dLimit, 0)
       }
-    }
+    })
   }
 }
 
