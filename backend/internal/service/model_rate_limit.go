@@ -195,9 +195,11 @@ func (a *Account) modelRateLimitKeysForRequest(ctx context.Context, requestedMod
 	return keys
 }
 
-// isAnthropicFableModel 判断是否为 Fable 模型家族（claude-fable-5、claude-fable-5[1m] 等变体）
+// isAnthropicFableModel 判断是否为 Fable 模型家族（claude-fable-5、claude-fable-5[1m] 等变体）。
+// tappo: claude-mythos-* 与 claude-fable-* 同属 Fable 家族（官方 7d_oi 独立周桶），一并归入 Fable 池。
 func isAnthropicFableModel(model string) bool {
-	return strings.Contains(strings.ToLower(model), "fable")
+	m := strings.ToLower(model)
+	return strings.Contains(m, "fable") || strings.Contains(m, "mythos")
 }
 
 func openAIImageGenerationRateLimitApplies(ctx context.Context, requestedModel, modelKey string) bool {

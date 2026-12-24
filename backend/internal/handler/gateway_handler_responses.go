@@ -159,6 +159,11 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
 
+	// tappo: Fable / 非 Fable 分池周/5h 限额（与 /v1/messages 对齐，tappo.6 补齐绕过面）
+	if !h.checkTappoSeriesQuota(c, subscription, reqModel, h.responsesErrorResponse) {
+		return
+	}
+
 	service.SetOpsLatencyMs(c, service.OpsAuthLatencyMsKey, time.Since(requestStart).Milliseconds())
 
 	// 非流式：客户端断开后继续等上游跑完并计费，期间保持并发名额（见 prepareNonStreamDisconnectDrain）
