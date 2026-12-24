@@ -32,6 +32,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"go.uber.org/zap"
 )
 
@@ -2226,6 +2227,12 @@ func (h *GatewayHandler) handleConcurrencyError(c *gin.Context, err error, slotT
 func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *service.UpstreamFailoverError, platform string, streamStarted bool) {
 	statusCode := failoverErr.StatusCode
 	responseBody := failoverErr.ResponseBody
+	// tappo: 上游 429（号池/真实桶限流）透传 Retry-After，避免客户端无间隔重试
+	if statusCode == http.StatusTooManyRequests {
+		if sec := tappoUpstreamRetryAfterSeconds(failoverErr); sec > 0 {
+			c.Header("Retry-After", strconv.Itoa(sec))
+		}
+	}
 	if service.IsOpenAISilentRefusalErrorBody(responseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
 		h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", service.OpenAISilentRefusalClientMessage(), streamStarted)
@@ -2263,6 +2270,31 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 	// 使用默认的错误映射
 	status, errType, errMsg := h.mapUpstreamError(statusCode)
 	h.handleStreamingAwareError(c, status, errType, errMsg, streamStarted)
+}
+
+// tappoUpstreamRetryAfterSeconds 提取上游 429 的 Retry-After（优先上游 Retry-After 头换算的 UpstreamRetryAfter，
+// 其次上游响应体里的 error.details.retry_after_sec / retry_after_sec；拿不到返回 0）。
+func tappoUpstreamRetryAfterSeconds(failoverErr *service.UpstreamFailoverError) int {
+	if failoverErr == nil {
+		return 0
+	}
+	if failoverErr.UpstreamRetryAfter > 0 {
+		sec := int(failoverErr.UpstreamRetryAfter / time.Second)
+		if failoverErr.UpstreamRetryAfter%time.Second != 0 {
+			sec++
+		}
+		if sec > 0 {
+			return sec
+		}
+	}
+	if len(failoverErr.ResponseBody) > 0 {
+		for _, path := range []string{"error.details.retry_after_sec", "retry_after_sec"} {
+			if v := gjson.GetBytes(failoverErr.ResponseBody, path); v.Exists() && v.Int() > 0 {
+				return int(v.Int())
+			}
+		}
+	}
+	return 0
 }
 
 // handleFailoverExhaustedSimple 简化版本，用于没有响应体的情况
