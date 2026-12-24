@@ -244,7 +244,32 @@ func (r *apiKeyRepository) GetByKeyForAuth(ctx context.Context, key string) (*se
 		}
 		return nil, err
 	}
-	return apiKeyEntityToService(m), nil
+	out := apiKeyEntityToService(m)
+	// tappo: Fable 分池限额列由原生 SQL 维护、不在 ent schema 中；认证投影必须补上，
+	// 否则认证快照/中间件拿不到 Fable 限额，分池短路失效会退回总量闸。
+	if out != nil && out.Group != nil {
+		client := clientFromContext(ctx, r.client)
+		if rows, qerr := client.QueryContext(ctx,
+			`SELECT weekly_fable_limit_usd, five_hour_fable_limit_usd FROM groups WHERE id = $1`,
+			out.Group.ID,
+		); qerr == nil {
+			defer rows.Close()
+			if rows.Next() {
+				var weeklyFable, fiveHourFable sql.NullFloat64
+				if err := rows.Scan(&weeklyFable, &fiveHourFable); err == nil {
+					if weeklyFable.Valid {
+						v := weeklyFable.Float64
+						out.Group.WeeklyFableLimitUSD = &v
+					}
+					if fiveHourFable.Valid {
+						v := fiveHourFable.Float64
+						out.Group.FiveHourFableLimitUSD = &v
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fields service.APIKeyUpdateFields) error {
