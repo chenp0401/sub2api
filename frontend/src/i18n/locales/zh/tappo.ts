@@ -12,6 +12,8 @@ export default {
   fableQuota: {
     allModels: '所有模型合计',
     fableSubset: '其中：Fable 周上限',
+    personalWeekly: '个人 Fable 周上限',
+    usedOfLimit: '本周已用 / 个人周上限（美元）',
     fable: 'Fable 系列',
     nonFable: '非 Fable 系列',
     weeklyBlocked: '周限已满，5h 额度暂不可用'

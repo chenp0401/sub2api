@@ -13,6 +13,8 @@ export default {
   fableQuota: {
     allModels: 'All models combined',
     fableSubset: 'Of which: Fable weekly cap',
+    personalWeekly: 'Personal Fable weekly cap',
+    usedOfLimit: 'Used this week / personal weekly cap (USD)',
     fable: 'Fable models',
     nonFable: 'Non-Fable models',
     weeklyBlocked: 'Weekly quota exhausted — 5h quota unavailable'

@@ -358,6 +358,21 @@
                 </div>
               </div>
 
+              <!-- Fable is a personal weekly limit, not an additional allowance. -->
+              <div v-if="(row.group?.weekly_fable_limit_usd ?? 0) > 0" class="usage-row" data-personal-fable-week>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-medium text-gray-500 dark:text-dark-400">{{ t('tappo.fableQuota.personalWeekly') }}</span>
+                  <span class="usage-amount" :title="t('tappo.fableQuota.usedOfLimit')">
+                    {{ row.weekly_fable_usage_usd == null ? '—' : '$' + row.weekly_fable_usage_usd.toFixed(2) }}
+                    <span class="text-gray-400">/</span>
+                    ${{ row.group.weekly_fable_limit_usd.toFixed(2) }}
+                  </span>
+                </div>
+                <div v-if="row.weekly_fable_usage_usd != null" class="h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600" aria-hidden="true">
+                  <div class="h-full rounded-full" :class="getProgressClass(row.weekly_fable_usage_usd, row.group.weekly_fable_limit_usd)" :style="{ width: getProgressWidth(row.weekly_fable_usage_usd, row.group.weekly_fable_limit_usd) }" />
+                </div>
+              </div>
+
               <!-- Monthly Usage -->
               <div v-if="row.group?.monthly_limit_usd" class="usage-row">
                 <div class="flex items-center gap-2">
@@ -401,7 +416,8 @@
                   !row.group?.daily_limit_usd &&
                   !row.group?.weekly_limit_usd &&
                   !row.group?.monthly_limit_usd &&
-                  !row.group?.five_hour_limit_usd
+                  !row.group?.five_hour_limit_usd &&
+                  !((row.group?.weekly_fable_limit_usd ?? 0) > 0)
                 "
                 class="flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-50 to-teal-50 px-3 py-2 dark:from-emerald-900/20 dark:to-teal-900/20"
               >

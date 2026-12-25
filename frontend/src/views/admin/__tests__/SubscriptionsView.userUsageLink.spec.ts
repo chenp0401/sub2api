@@ -46,6 +46,7 @@ const DataTableStub = {
     <div>
       <div v-for="row in data" :key="row.id">
         <slot name="cell-user" :row="row" />
+        <slot name="cell-usage" :row="row" />
       </div>
     </div>
   `
@@ -213,6 +214,25 @@ describe('admin subscription users', () => {
       wrapper.unmount()
       vi.useRealTimers()
     }
+  })
+
+  it('renders the per-user Fable weekly numerator and cap, without treating unconfigured or hidden fields as unlimited Fable usage', async () => {
+    const item = (id: number, limit: number | null, used: number | undefined, visible = true) => ({
+      id, user_id: id, group_id: 10, status: 'active', weekly_usage_usd: 153,
+      weekly_fable_usage_usd: used,
+      group: visible ? { id: 10, weekly_limit_usd: 890.31, weekly_fable_limit_usd: limit } : undefined
+    })
+    listSubscriptions.mockResolvedValueOnce({ items: [item(1, 298.2, 52.33), item(2, 298.2, 0),
+      item(3, null, 12), item(4, 0, 15), item(5, 164.66, undefined), item(6, 298.2, 20, false)], total: 6, pages: 1 })
+    const wrapper = mountView()
+    try {
+      await flushPromises()
+      const cells = wrapper.findAll('[data-personal-fable-week]')
+      expect(cells).toHaveLength(3)
+      expect(cells.map(c => c.get('.usage-amount').text().replace(/\s/g, ''))).toEqual(['$52.33/$298.20', '$0.00/$298.20', '—/$164.66'])
+      expect(cells[0].text()).toContain('tappo.fableQuota.personalWeekly')
+      expect(cells[2].find('[aria-hidden="true"]').exists()).toBe(false)
+    } finally { wrapper.unmount() }
   })
 
   it('renders the user email as a link to that user filtered usage records', async () => {
