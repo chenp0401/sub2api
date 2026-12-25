@@ -13,6 +13,7 @@ import (
 type SubscriptionSummaryItem struct {
 	ID              int64   `json:"id"`
 	GroupID         int64   `json:"group_id"`
+	PersonalTotals  bool    `json:"personal_totals,omitempty"`
 	GroupName       string  `json:"group_name"`
 	Status          string  `json:"status"`
 	DailyUsedUSD    float64 `json:"daily_used_usd,omitempty"`
@@ -155,6 +156,7 @@ func (h *SubscriptionHandler) GetSummary(c *gin.Context) {
 		item := SubscriptionSummaryItem{
 			ID:             sub.ID,
 			GroupID:        sub.GroupID,
+			PersonalTotals: service.TappoPersonalTotals(sub.GroupID),
 			Status:         sub.Status,
 			DailyUsedUSD:   sub.DailyUsageUSD,
 			WeeklyUsedUSD:  sub.WeeklyUsageUSD,

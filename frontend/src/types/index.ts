@@ -593,6 +593,7 @@ export interface Group {
   weekly_limit_usd: number | null
   monthly_limit_usd: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  personal_totals?: boolean
   weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
   five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled: boolean
@@ -824,6 +825,7 @@ export interface CreateGroupRequest {
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  personal_totals?: boolean
   weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
   five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled?: boolean
@@ -896,6 +898,7 @@ export interface UpdateGroupRequest {
   weekly_limit_usd?: number | null
   monthly_limit_usd?: number | null
   five_hour_limit_usd?: number | null // tappo: 5 小时限额
+  personal_totals?: boolean
   weekly_fable_limit_usd?: number | null // tappo: Fable 模型专属 7 天限额
   five_hour_fable_limit_usd?: number | null // tappo: Fable 模型专属 5 小时限额
   long_context_pricing_enabled?: boolean

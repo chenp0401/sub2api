@@ -10,6 +10,8 @@ export default {
       "确定要重置 '{user}' 的 5 小时、每日、每周和每月用量配额吗？用量将归零，5 小时窗口在下次请求时重新开始，其余窗口从今天开始重新计算。"
   },
   fableQuota: {
+    allModels: '所有模型合计',
+    fableSubset: '其中：Fable 周上限',
     fable: 'Fable 系列',
     nonFable: '非 Fable 系列',
     weeklyBlocked: '周限已满，5h 额度暂不可用'

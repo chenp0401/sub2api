@@ -46,7 +46,7 @@ func tappoNonFableFiveHourLimitDecision(usageUSD, limitUSD float64, windowStart 
 // CheckTappoNonFableWeeklyLimit 在非 Fable 请求准入前检查非 Fable 周限额（总量周限额 − Fable 周限额）。
 // Fable 请求直接放行（由 CheckTappoFableWeeklyLimit 负责）；读取失败时 fail-open。
 func (s *BillingCacheService) CheckTappoNonFableWeeklyLimit(ctx context.Context, sub *UserSubscription, model string) error {
-	if s == nil || sub == nil || isAnthropicFableModel(model) {
+	if s == nil || sub == nil || TappoPersonalTotals(sub.GroupID) || isAnthropicFableModel(model) {
 		return nil
 	}
 	store, ok := s.subRepo.(tappoNonFableWeeklyLimitStore)
@@ -76,7 +76,7 @@ func (s *BillingCacheService) CheckTappoNonFableWeeklyLimit(ctx context.Context,
 // CheckTappoNonFableFiveHourLimit 在非 Fable 请求准入前检查非 Fable 5 小时限额
 // （总量 5 小时限额 − Fable 5 小时限额）。Fable 请求直接放行；读取失败时 fail-open。
 func (s *BillingCacheService) CheckTappoNonFableFiveHourLimit(ctx context.Context, sub *UserSubscription, model string) error {
-	if s == nil || sub == nil || isAnthropicFableModel(model) {
+	if s == nil || sub == nil || TappoPersonalTotals(sub.GroupID) || isAnthropicFableModel(model) {
 		return nil
 	}
 	store, ok := s.subRepo.(tappoNonFableFiveHourLimitStore)

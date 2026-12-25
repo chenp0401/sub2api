@@ -19,6 +19,7 @@ export interface FableQuotaSnapshot {
 }
 
 export interface FlatSubscriptionQuotaInput {
+  personal_totals?: boolean
   five_hour_usage_usd?: number | null
   five_hour_limit_usd?: number | null
   five_hour_fable_usage_usd?: number | null
@@ -70,6 +71,15 @@ export function buildFableQuotaSnapshot(input: FlatSubscriptionQuotaInput): Fabl
 
   const hasFable = fable5hLimit > 0 || fable7dLimit > 0
 
+  // The primary series is all models in this mode. The Fable row is a subset, never additive.
+  if (input.personal_totals) {
+    return {
+      hasFable: fable7dLimit > 0,
+      nonFable: { fiveHour: { used: total5hUsed, limit: total5hLimit }, weekly: { used: total7dUsed, limit: total7dLimit } },
+      fable: fable7dLimit > 0 ? { fiveHour: { used: 0, limit: 0 }, weekly: { used: fable7dUsed, limit: fable7dLimit } } : null
+    }
+  }
+
   return {
     hasFable,
     fable: hasFable
@@ -94,6 +104,7 @@ export function buildFableQuotaSnapshot(input: FlatSubscriptionQuotaInput): Fabl
 /** 从 /subscriptions 的 UserSubscription 构造两池快照。 */
 export function buildFableQuotaFromSubscription(subscription: UserSubscription): FableQuotaSnapshot {
   return buildFableQuotaSnapshot({
+    personal_totals: subscription.group?.personal_totals,
     five_hour_usage_usd: subscription.five_hour_usage_usd,
     five_hour_limit_usd: subscription.group?.five_hour_limit_usd,
     five_hour_fable_usage_usd: subscription.five_hour_fable_usage_usd,

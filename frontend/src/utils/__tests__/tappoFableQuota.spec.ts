@@ -24,6 +24,16 @@ describe('tappoFableQuota', () => {
     expect(snap.fable?.fiveHour.used).toBeCloseTo(0, 6)
   })
 
+  it('shows all-model totals and only a nested Fable week for an opted-in group', () => {
+    const snap = buildFableQuotaSnapshot({ personal_totals: true, five_hour_limit_usd: 174.25, five_hour_usage_usd: 125,
+      weekly_limit_usd: 890.31, weekly_usage_usd: 800, weekly_fable_limit_usd: 298.20, weekly_fable_usage_usd: 298.20,
+      five_hour_fable_limit_usd: 55.81, five_hour_fable_usage_usd: 60 })
+    expect(snap.nonFable.weekly).toEqual({ used: 800, limit: 890.31 })
+    expect(snap.nonFable.fiveHour).toEqual({ used: 125, limit: 174.25 })
+    expect(snap.fable?.weekly).toEqual({ used: 298.20, limit: 298.20 })
+    expect(snap.fable?.fiveHour.limit).toBe(0)
+  })
+
   it('falls back to totals when Fable quota is not configured', () => {
     const snap = buildFableQuotaSnapshot({
       five_hour_usage_usd: 10,

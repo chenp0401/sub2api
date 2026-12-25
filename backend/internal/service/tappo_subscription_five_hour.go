@@ -86,7 +86,11 @@ func (s *UserSubscription) CheckFiveHourLimitAt(group *Group, additionalCost flo
 	if tappoFableFiveHourSplitEnabled(group) {
 		return true
 	}
-	return s.FiveHourUsageAt(now)+additionalCost <= *group.FiveHourLimitUSD
+	used := s.FiveHourUsageAt(now)
+	if TappoPersonalTotals(group.ID) && used >= *group.FiveHourLimitUSD {
+		return false
+	}
+	return used+additionalCost <= *group.FiveHourLimitUSD
 }
 
 // tappoCheckFiveHourLimit 供中间件预检查（ValidateAndCheckLimits / CheckUsageLimits）使用。

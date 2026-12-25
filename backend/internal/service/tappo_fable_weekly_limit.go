@@ -53,10 +53,16 @@ func (s *BillingCacheService) CheckTappoFableWeeklyLimit(ctx context.Context, su
 	}
 	store, ok := s.subRepo.(tappoFableWeeklyLimitStore)
 	if !ok {
+		if TappoPersonalTotals(sub.GroupID) {
+			return ErrBillingServiceUnavailable
+		}
 		return nil
 	}
 	limitUSD, hasLimit, usageUSD, weekStart, err := store.TappoGetFableWeeklyLimit(ctx, sub.ID)
 	if err != nil {
+		if TappoPersonalTotals(sub.GroupID) {
+			return ErrBillingServiceUnavailable.WithCause(err)
+		}
 		if !errors.Is(err, ErrSubscriptionNotFound) {
 			logger.LegacyPrintf("service.tappo_fable_limit", "Warning: load fable weekly limit failed subscription=%d: %v", sub.ID, err)
 		}
@@ -106,6 +112,9 @@ func tappoFableFiveHourLimitDecision(usageUSD, limitUSD float64, windowStart *ti
 func (s *BillingCacheService) CheckTappoFableFiveHourLimit(ctx context.Context, sub *UserSubscription, model string) error {
 	if s == nil || sub == nil || !isAnthropicFableModel(model) {
 		return nil
+	}
+	if TappoPersonalTotals(sub.GroupID) {
+		return nil // The personal 5h limit already covers every model.
 	}
 	store, ok := s.subRepo.(tappoFableFiveHourLimitStore)
 	if !ok {

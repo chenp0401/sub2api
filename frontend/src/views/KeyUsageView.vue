@@ -645,6 +645,7 @@ const ringItems = computed<RingItem[]>(() => {
       const sub = data.subscription
       // tappo: 按模型系列拆分 5h / 7d（Fable 池 / 非 Fable 池）；未配置 Fable 专属额度时沿用总量
       const fq = buildFableQuotaSnapshot({
+        personal_totals: sub.personal_totals,
         five_hour_usage_usd: sub.five_hour_usage_usd,
         five_hour_limit_usd: sub.five_hour_limit_usd,
         five_hour_fable_usage_usd: sub.five_hour_fable_usage_usd,
@@ -654,8 +655,8 @@ const ringItems = computed<RingItem[]>(() => {
         weekly_fable_usage_usd: sub.weekly_fable_usage_usd,
         weekly_fable_limit_usd: sub.weekly_fable_limit_usd,
       })
-      const fableTag = t('tappo.fableQuota.fable')
-      const nonFableTag = t('tappo.fableQuota.nonFable')
+      const fableTag = t(sub.personal_totals ? 'tappo.fableQuota.fableSubset' : 'tappo.fableQuota.fable')
+      const nonFableTag = t(sub.personal_totals ? 'tappo.fableQuota.allModels' : 'tappo.fableQuota.nonFable')
       if (fq.hasFable) {
         if (fq.nonFable.fiveHour.limit > 0) {
           const used = fq.nonFable.fiveHour.used
@@ -810,6 +811,7 @@ const detailRows = computed<DetailRow[]>(() => {
       const sub = data.subscription
       // tappo: 按模型系列拆分 5h / 7d（Fable 池 / 非 Fable 池）
       const fq = buildFableQuotaSnapshot({
+        personal_totals: sub.personal_totals,
         five_hour_usage_usd: sub.five_hour_usage_usd,
         five_hour_limit_usd: sub.five_hour_limit_usd,
         five_hour_fable_usage_usd: sub.five_hour_fable_usage_usd,
@@ -819,8 +821,8 @@ const detailRows = computed<DetailRow[]>(() => {
         weekly_fable_usage_usd: sub.weekly_fable_usage_usd,
         weekly_fable_limit_usd: sub.weekly_fable_limit_usd,
       })
-      const fableTag = t('tappo.fableQuota.fable')
-      const nonFableTag = t('tappo.fableQuota.nonFable')
+      const fableTag = t(sub.personal_totals ? 'tappo.fableQuota.fableSubset' : 'tappo.fableQuota.fable')
+      const nonFableTag = t(sub.personal_totals ? 'tappo.fableQuota.allModels' : 'tappo.fableQuota.nonFable')
       if (fq.hasFable) {
         if (fq.nonFable.fiveHour.limit > 0) {
           const pct = (fq.nonFable.fiveHour.used / fq.nonFable.fiveHour.limit) * 100

@@ -193,6 +193,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		WeeklyLimitUSD:                  g.WeeklyLimitUSD,
 		MonthlyLimitUSD:                 g.MonthlyLimitUSD,
 		FiveHourLimitUSD:                g.FiveHourLimitUSD, // tappo: 5 小时限额
+		TappoPersonalTotals:             service.TappoPersonalTotals(g.ID),
 		WeeklyFableLimitUSD:             g.WeeklyFableLimitUSD,   // tappo: Fable 周限额
 		FiveHourFableLimitUSD:           g.FiveHourFableLimitUSD, // tappo: Fable 5h 限额
 		LongContextPricingEnabled:       g.LongContextPricingEnabled,

@@ -268,7 +268,7 @@ function fableQuotaSections(subscription: UserSubscription) {
   const sections = [
     {
       key: 'nonFable',
-      label: t('tappo.fableQuota.nonFable'),
+      label: t(subscription.group?.personal_totals ? 'tappo.fableQuota.allModels' : 'tappo.fableQuota.nonFable'),
       fiveHour: snap.nonFable.fiveHour,
       weekly: snap.nonFable.weekly
     }
@@ -276,7 +276,7 @@ function fableQuotaSections(subscription: UserSubscription) {
   if (snap.fable) {
     sections.push({
       key: 'fable',
-      label: t('tappo.fableQuota.fable'),
+      label: t(subscription.group?.personal_totals ? 'tappo.fableQuota.fableSubset' : 'tappo.fableQuota.fable'),
       fiveHour: snap.fable.fiveHour,
       weekly: snap.fable.weekly
     })

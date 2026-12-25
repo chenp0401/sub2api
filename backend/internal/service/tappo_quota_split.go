@@ -2,6 +2,8 @@ package service
 
 import (
 	"math"
+	"os"
+	"strconv"
 	"time"
 )
 
@@ -24,8 +26,14 @@ import (
 // 回退传统总量限额语义；避免此前非 Fable 池 = total − fable ≤ 0 时 hasLimit=false 变成
 // 无限制（fail-open）。
 
+// TappoPersonalTotals opts one explicitly configured group into all-model totals
+// with a nested Fable weekly cap. Unset means no behavior change for any group.
+func TappoPersonalTotals(groupID int64) bool {
+	return groupID > 0 && os.Getenv("TAPPO_PERSONAL_TOTALS_GROUP_ID") == strconv.FormatInt(groupID, 10)
+}
+
 func tappoFableWeeklySplitEnabled(group *Group) bool {
-	if group == nil || group.WeeklyLimitUSD == nil || group.WeeklyFableLimitUSD == nil {
+	if group == nil || TappoPersonalTotals(group.ID) || group.WeeklyLimitUSD == nil || group.WeeklyFableLimitUSD == nil {
 		return false
 	}
 	total, fable := *group.WeeklyLimitUSD, *group.WeeklyFableLimitUSD
@@ -33,7 +41,7 @@ func tappoFableWeeklySplitEnabled(group *Group) bool {
 }
 
 func tappoFableFiveHourSplitEnabled(group *Group) bool {
-	if group == nil || group.FiveHourLimitUSD == nil || group.FiveHourFableLimitUSD == nil {
+	if group == nil || TappoPersonalTotals(group.ID) || group.FiveHourLimitUSD == nil || group.FiveHourFableLimitUSD == nil {
 		return false
 	}
 	total, fable := *group.FiveHourLimitUSD, *group.FiveHourFableLimitUSD
@@ -145,6 +153,12 @@ func tappoPoolProgress(limit, used float64, windowStart *time.Time, resetsAt tim
 func tappoFillSeriesProgress(progress *SubscriptionProgress, sub *UserSubscription, group *Group) {
 	if progress == nil || sub == nil || group == nil {
 		return
+	}
+	if TappoPersonalTotals(group.ID) {
+		if end := sub.WeeklyResetTime(); end != nil && group.WeeklyFableLimitUSD != nil {
+			progress.WeeklyFable = tappoPoolProgress(*group.WeeklyFableLimitUSD, sub.WeeklyFableUsageUSD, sub.WeeklyWindowStart, *end, time.Now())
+		}
+		return // progress.Weekly and progress.FiveHour already contain all-model totals.
 	}
 	if !tappoFableWeeklySplitEnabled(group) && !tappoFableFiveHourSplitEnabled(group) {
 		return

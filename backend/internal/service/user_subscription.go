@@ -228,6 +228,9 @@ func (s *UserSubscription) CheckWeeklyLimit(group *Group, additionalCost float64
 	if tappoFableWeeklySplitEnabled(group) {
 		return true
 	}
+	if TappoPersonalTotals(group.ID) && s.WeeklyUsageUSD >= *group.WeeklyLimitUSD {
+		return false
+	}
 	return s.WeeklyUsageUSD+additionalCost <= *group.WeeklyLimitUSD
 }
 

@@ -11,6 +11,8 @@ export default {
       "Reset the 5-hour, daily, weekly, and monthly usage quota for '{user}'? Usage will be zeroed; the 5-hour window restarts on the next request and the other windows restart from today."
   },
   fableQuota: {
+    allModels: 'All models combined',
+    fableSubset: 'Of which: Fable weekly cap',
     fable: 'Fable models',
     nonFable: 'Non-Fable models',
     weeklyBlocked: 'Weekly quota exhausted — 5h quota unavailable'

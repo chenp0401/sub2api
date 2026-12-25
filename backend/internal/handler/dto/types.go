@@ -103,15 +103,16 @@ type Group struct {
 	// name/description 换成请求语言的版本后清空本字段。
 	I18n domain.GroupI18n `json:"i18n,omitempty"`
 
-	SubscriptionType          string   `json:"subscription_type"`
-	DailyLimitUSD             *float64 `json:"daily_limit_usd"`
-	WeeklyLimitUSD            *float64 `json:"weekly_limit_usd"`
-	MonthlyLimitUSD           *float64 `json:"monthly_limit_usd"`
-	FiveHourLimitUSD          *float64 `json:"five_hour_limit_usd"` // tappo: 5 小时限额
+	SubscriptionType string   `json:"subscription_type"`
+	DailyLimitUSD    *float64 `json:"daily_limit_usd"`
+	WeeklyLimitUSD   *float64 `json:"weekly_limit_usd"`
+	MonthlyLimitUSD  *float64 `json:"monthly_limit_usd"`
+	FiveHourLimitUSD *float64 `json:"five_hour_limit_usd"` // tappo: 5 小时限额
 	// tappo: Fable 模型专属限额（7d / 5h；NULL 表示未配置）
-	WeeklyFableLimitUSD   *float64 `json:"weekly_fable_limit_usd"`
-	FiveHourFableLimitUSD *float64 `json:"five_hour_fable_limit_usd"`
-	LongContextPricingEnabled bool `json:"long_context_pricing_enabled"`
+	TappoPersonalTotals       bool     `json:"personal_totals,omitempty"`
+	WeeklyFableLimitUSD       *float64 `json:"weekly_fable_limit_usd"`
+	FiveHourFableLimitUSD     *float64 `json:"five_hour_fable_limit_usd"`
+	LongContextPricingEnabled bool     `json:"long_context_pricing_enabled"`
 
 	// 图片生成计费配置（仅 antigravity 平台使用）
 	AllowImageGeneration         bool    `json:"allow_image_generation"`

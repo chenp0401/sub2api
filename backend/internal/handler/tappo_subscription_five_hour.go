@@ -18,6 +18,9 @@ func tappoAddFiveHourUsage(resp gin.H, group *service.Group, sub *service.UserSu
 		return
 	}
 	now := time.Now()
+	if service.TappoPersonalTotals(group.ID) {
+		subscriptionInfo["personal_totals"] = true
+	}
 	subscriptionInfo["five_hour_usage_usd"] = sub.FiveHourUsageAt(now)
 	subscriptionInfo["five_hour_limit_usd"] = group.FiveHourLimitUSD
 	subscriptionInfo["five_hour_resets_at"] = sub.FiveHourResetTimeAt(now)
