@@ -71,6 +71,7 @@ func NewSubscriptionService(groupRepo GroupRepository, userSubRepo UserSubscript
 	svc.initSubCache(cfg)
 	svc.initMaintenanceQueue(cfg)
 	svc.StartSubCacheInvalidationSubscriber(context.Background())
+	svc.startTappoVM2APIWindowSync()
 	return svc
 }
 
@@ -785,6 +786,7 @@ func (s *SubscriptionService) ListUserSubscriptions(ctx context.Context, userID 
 	if err != nil {
 		return nil, err
 	}
+	s.tappoFillUserExtras(ctx, subs)
 	normalizeExpiredWindows(subs)
 	normalizeSubscriptionStatus(subs)
 	return subs, nil
@@ -796,6 +798,7 @@ func (s *SubscriptionService) ListActiveUserSubscriptions(ctx context.Context, u
 	if err != nil {
 		return nil, err
 	}
+	s.tappoFillUserExtras(ctx, subs)
 	normalizeExpiredWindows(subs)
 	return subs, nil
 }
@@ -846,6 +849,7 @@ func normalizeSubscriptionWindowsAt(sub *UserSubscription, now time.Time) {
 	if sub.canAutomaticallyResetWeeklyAt(now) {
 		sub.WeeklyWindowStart = nil
 		sub.WeeklyUsageUSD = 0
+		sub.WeeklyFableUsageUSD = 0
 	}
 	// 月窗口过期：清零展示数据
 	if sub.canAutomaticallyResetMonthlyAt(now) {
@@ -1125,6 +1129,7 @@ func (s *SubscriptionService) GetSubscriptionProgress(ctx context.Context, subsc
 	if err != nil || sub == nil {
 		return nil, ErrSubscriptionNotFound
 	}
+	s.tappoFillUserExtrasPtrs(ctx, []*UserSubscription{sub})
 	// 与列表使用相同的展示窗口，但不修改仓库返回的对象。
 	snapshot := *sub
 	normalizeSubscriptionWindowsAt(&snapshot, time.Now())

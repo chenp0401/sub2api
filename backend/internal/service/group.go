@@ -38,6 +38,7 @@ type Group struct {
 	SubscriptionType    string
 	DailyLimitUSD       *float64
 	WeeklyLimitUSD      *float64
+	WeeklyFableLimitUSD *float64 // tappo: Fable 周子上限（包含在 WeeklyLimitUSD 内）
 	MonthlyLimitUSD     *float64
 	DefaultValidityDays int
 

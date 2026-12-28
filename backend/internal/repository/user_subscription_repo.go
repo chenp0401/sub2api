@@ -427,7 +427,14 @@ func (r *userSubscriptionRepository) ResetWeeklyUsage(ctx context.Context, id in
 		SetWeeklyUsageUsd(0).
 		SetWeeklyWindowStart(newWindowStart).
 		Save(ctx)
-	return r.translateConditionalWindowReset(ctx, client, id, n, err)
+	if err := r.translateConditionalWindowReset(ctx, client, id, n, err); err != nil {
+		return err
+	}
+	if n > 0 {
+		// tappo: 周窗口重置时同步清零 Fable 周子上限的用量（原生 ent 不包含该列）
+		_, _ = client.ExecContext(ctx, `UPDATE user_subscriptions SET weekly_fable_usage_usd = 0 WHERE id = $1`, id)
+	}
+	return nil
 }
 
 func (r *userSubscriptionRepository) ResetMonthlyUsage(ctx context.Context, id int64, expectedWindowStart *time.Time, newWindowStart time.Time) error {

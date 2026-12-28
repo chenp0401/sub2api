@@ -331,8 +331,18 @@ func applyUsageBillingBatchSubscriptions(ctx context.Context, tx *sql.Tx, cmds [
 		}
 		return *cmd.SubscriptionID, cmd.SubscriptionCost, true
 	})
+	fableGroups, _ := groupUsageBillingAmounts(cmds, applied, func(cmd *service.UsageBillingCommand) (int64, float64, bool) {
+		if cmd.SubscriptionID == nil || !service.IsFableQuotaModel(cmd.Model) {
+			return 0, 0, false
+		}
+		return *cmd.SubscriptionID, cmd.SubscriptionCost, true
+	})
 	for _, id := range ids {
-		if err := incrementUsageBillingSubscription(ctx, tx, id, groups[id].sum.InexactFloat64()); err != nil {
+		fableCost := 0.0
+		if fg, ok := fableGroups[id]; ok {
+			fableCost = fg.sum.InexactFloat64()
+		}
+		if err := incrementUsageBillingSubscription(ctx, tx, id, groups[id].sum.InexactFloat64(), fableCost); err != nil {
 			return err
 		}
 	}

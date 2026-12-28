@@ -137,7 +137,14 @@ export default {
     resetIn: 'Resets in {time}',
     quotaEndsIn: 'Quota ends in {time}',
     windowNotActive: 'Awaiting first use',
-    usageOf: '{used} of {limit}'
+    usageOf: '{used} of {limit}',
+    sharedFiveHour: 'Shared 5h window (subscription)',
+    windowCost: 'Window cost',
+    officialUtilization: 'Official usage',
+    fableWeekly: 'Of which: Fable weekly cap',
+    sharedStatusAllowed: 'Available',
+    sharedStatusBlocked: 'Rate limited upstream',
+    sharedStatusStale: 'Status pending',
   },
 
   // Onboarding Tour

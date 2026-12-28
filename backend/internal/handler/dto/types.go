@@ -106,6 +106,7 @@ type Group struct {
 	SubscriptionType          string   `json:"subscription_type"`
 	DailyLimitUSD             *float64 `json:"daily_limit_usd"`
 	WeeklyLimitUSD            *float64 `json:"weekly_limit_usd"`
+	WeeklyFableLimitUSD       *float64 `json:"weekly_fable_limit_usd,omitempty"` // tappo: Fable 周子上限
 	MonthlyLimitUSD           *float64 `json:"monthly_limit_usd"`
 	LongContextPricingEnabled bool     `json:"long_context_pricing_enabled"`
 
@@ -766,6 +767,17 @@ type Setting struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// SharedFiveHourWindow 是订阅级共享 5h 官方窗口的只读快照（tappo）。
+type SharedFiveHourWindow struct {
+	Available       bool       `json:"available"`
+	Status          string     `json:"status"`
+	Utilization5h   float64    `json:"utilization_5h"`
+	WindowCost5hUSD float64    `json:"window_cost_usd"`
+	Reset5hAt       *time.Time `json:"reset_at,omitempty"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	Stale           bool       `json:"stale"`
+}
+
 type UserSubscription struct {
 	ID      int64 `json:"id"`
 	UserID  int64 `json:"user_id"`
@@ -779,9 +791,11 @@ type UserSubscription struct {
 	WeeklyWindowStart  *time.Time `json:"weekly_window_start"`
 	MonthlyWindowStart *time.Time `json:"monthly_window_start"`
 
-	DailyUsageUSD   float64 `json:"daily_usage_usd"`
-	WeeklyUsageUSD  float64 `json:"weekly_usage_usd"`
-	MonthlyUsageUSD float64 `json:"monthly_usage_usd"`
+	DailyUsageUSD        float64                `json:"daily_usage_usd"`
+	WeeklyUsageUSD       float64                `json:"weekly_usage_usd"`
+	WeeklyFableUsageUSD  float64                `json:"weekly_fable_usage_usd,omitempty"` // tappo: 周窗口内 Fable 用量
+	MonthlyUsageUSD      float64                `json:"monthly_usage_usd"`
+	SharedFiveHour       *SharedFiveHourWindow `json:"shared_five_hour,omitempty"`     // tappo: 订阅级共享 5h 快照
 
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`

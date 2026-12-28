@@ -200,6 +200,13 @@ func isAnthropicFableModel(model string) bool {
 	return strings.Contains(strings.ToLower(model), "fable")
 }
 
+// IsFableQuotaModel reports whether the model belongs to the Fable quota family
+// (Fable and Mythos variants). Used by the tappo weekly Fable sub-cap.
+func IsFableQuotaModel(model string) bool {
+	m := strings.ToLower(model)
+	return strings.Contains(m, "fable") || strings.Contains(m, "mythos")
+}
+
 func openAIImageGenerationRateLimitApplies(ctx context.Context, requestedModel, modelKey string) bool {
 	if isOpenAIImageGenerationModel(requestedModel) || isOpenAIImageGenerationModel(modelKey) {
 		return true

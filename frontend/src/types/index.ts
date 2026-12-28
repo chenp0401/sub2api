@@ -592,6 +592,7 @@ export interface Group {
   subscription_type: SubscriptionType
   daily_limit_usd: number | null
   weekly_limit_usd: number | null
+  weekly_fable_limit_usd?: number | null
   monthly_limit_usd: number | null
   long_context_pricing_enabled: boolean
   // 图片生成计费配置
@@ -2216,7 +2217,9 @@ export interface UserSubscription {
   starts_at: string
   daily_usage_usd: number
   weekly_usage_usd: number
+  weekly_fable_usage_usd?: number
   monthly_usage_usd: number
+  shared_five_hour?: SharedFiveHourWindow
   daily_window_start: string | null
   weekly_window_start: string | null
   monthly_window_start: string | null
@@ -2226,6 +2229,17 @@ export interface UserSubscription {
   expires_at: string | null
   user?: User
   group?: Group
+}
+
+// 订阅级共享 5h 官方窗口只读快照（tappo）
+export interface SharedFiveHourWindow {
+  available: boolean
+  status: string
+  utilization_5h: number
+  window_cost_usd: number
+  reset_at?: string | null
+  updated_at: string
+  stale: boolean
 }
 
 export interface UsageWindowProgress {

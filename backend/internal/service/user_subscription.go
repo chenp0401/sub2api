@@ -21,9 +21,11 @@ type UserSubscription struct {
 	WeeklyWindowStart  *time.Time
 	MonthlyWindowStart *time.Time
 
-	DailyUsageUSD   float64
-	WeeklyUsageUSD  float64
-	MonthlyUsageUSD float64
+	DailyUsageUSD        float64
+	WeeklyUsageUSD       float64
+	WeeklyFableUsageUSD  float64 // tappo: 当前周窗口内的 Fable 用量（包含在 WeeklyUsageUSD 内）
+	MonthlyUsageUSD      float64
+	SharedFiveHour       *SharedFiveHourWindow // tappo: 订阅级共享 5h 官方窗口快照（仅展示）
 
 	AssignedBy *int64
 	AssignedAt time.Time

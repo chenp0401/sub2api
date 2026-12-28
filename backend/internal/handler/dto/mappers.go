@@ -191,6 +191,7 @@ func groupFromServiceBase(g *service.Group) Group {
 		SubscriptionType:                g.SubscriptionType,
 		DailyLimitUSD:                   g.DailyLimitUSD,
 		WeeklyLimitUSD:                  g.WeeklyLimitUSD,
+		WeeklyFableLimitUSD:             g.WeeklyFableLimitUSD,
 		MonthlyLimitUSD:                 g.MonthlyLimitUSD,
 		LongContextPricingEnabled:       g.LongContextPricingEnabled,
 		AllowImageGeneration:            g.AllowImageGeneration,
@@ -932,14 +933,31 @@ func userSubscriptionFromServiceBase(sub *service.UserSubscription) UserSubscrip
 		DailyWindowStart:   sub.DailyWindowStart,
 		WeeklyWindowStart:  sub.WeeklyWindowStart,
 		MonthlyWindowStart: sub.MonthlyWindowStart,
-		DailyUsageUSD:      sub.DailyUsageUSD,
-		WeeklyUsageUSD:     sub.WeeklyUsageUSD,
-		MonthlyUsageUSD:    sub.MonthlyUsageUSD,
+		DailyUsageUSD:       sub.DailyUsageUSD,
+		WeeklyUsageUSD:      sub.WeeklyUsageUSD,
+		WeeklyFableUsageUSD: sub.WeeklyFableUsageUSD,
+		MonthlyUsageUSD:     sub.MonthlyUsageUSD,
+		SharedFiveHour:      SharedFiveHourWindowFromService(sub.SharedFiveHour),
 		CreatedAt:          sub.CreatedAt,
 		UpdatedAt:          sub.UpdatedAt,
 		RevokedAt:          sub.DeletedAt,
 		User:               UserFromServiceShallow(sub.User),
 		Group:              GroupFromServiceShallow(sub.Group),
+	}
+}
+
+func SharedFiveHourWindowFromService(w *service.SharedFiveHourWindow) *SharedFiveHourWindow {
+	if w == nil {
+		return nil
+	}
+	return &SharedFiveHourWindow{
+		Available:       w.Available,
+		Status:          w.Status,
+		Utilization5h:   w.Utilization5h,
+		WindowCost5hUSD: w.WindowCost5hUSD,
+		Reset5hAt:       w.Reset5hAt,
+		UpdatedAt:       w.UpdatedAt,
+		Stale:           w.Stale,
 	}
 }
 

@@ -100,6 +100,45 @@
               }}</span>
             </div>
 
+            <!-- tappo: 订阅级共享 5h 官方窗口（只读，展示窗口成本/利用率/重置/状态） -->
+            <div
+              v-if="subscription.shared_five_hour"
+              data-shared-five-hour
+              class="space-y-2 rounded-xl bg-gray-50 p-3 dark:bg-dark-700/40"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('userSubscriptions.sharedFiveHour') }}
+                </span>
+                <span class="text-sm font-semibold text-gray-900 dark:text-white">
+                  ${{ subscription.shared_five_hour.window_cost_usd.toFixed(2) }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between text-xs text-gray-500 dark:text-dark-400">
+                <span>
+                  {{ t('userSubscriptions.windowCost') }} ·
+                  {{ t('userSubscriptions.officialUtilization') }}
+                  {{ Math.round(subscription.shared_five_hour.utilization_5h * 100) }}%
+                </span>
+                <span
+                  :class="subscription.shared_five_hour.stale
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : subscription.shared_five_hour.available
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'"
+                >
+                  {{ sharedStatusLabel(subscription.shared_five_hour) }}
+                </span>
+              </div>
+              <p v-if="subscription.shared_five_hour.reset_at" class="text-xs text-gray-500 dark:text-dark-400">
+                {{
+                  t('userSubscriptions.resetIn', {
+                    time: formatResetAt(subscription.shared_five_hour.reset_at)
+                  })
+                }}
+              </p>
+            </div>
+
             <!-- Daily Usage -->
             <div v-if="subscription.group?.daily_limit_usd" class="space-y-2">
               <div class="flex items-center justify-between">
@@ -178,6 +217,51 @@
               </p>
             </div>
 
+            <!-- tappo: 个人周额度内的 Fable 周子上限 -->
+            <div
+              v-if="subscription.group?.weekly_fable_limit_usd"
+              data-fable-weekly
+              class="space-y-2"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t('userSubscriptions.fableWeekly') }}
+                </span>
+                <span class="text-sm text-gray-500 dark:text-dark-400">
+                  ${{ (subscription.weekly_fable_usage_usd || 0).toFixed(2) }} / ${{
+                    subscription.group.weekly_fable_limit_usd.toFixed(2)
+                  }}
+                </span>
+              </div>
+              <div class="relative h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                <div
+                  class="absolute inset-y-0 left-0 rounded-full transition-all duration-300"
+                  :class="
+                    getProgressBarClass(
+                      subscription.weekly_fable_usage_usd,
+                      subscription.group.weekly_fable_limit_usd
+                    )
+                  "
+                  :style="{
+                    width: getProgressWidth(
+                      subscription.weekly_fable_usage_usd,
+                      subscription.group.weekly_fable_limit_usd
+                    )
+                  }"
+                ></div>
+              </div>
+              <p
+                v-if="subscription.weekly_window_start"
+                class="text-xs text-gray-500 dark:text-dark-400"
+              >
+                {{
+                  t('userSubscriptions.resetIn', {
+                    time: formatResetTime(subscription.weekly_window_start, 168)
+                  })
+                }}
+              </p>
+            </div>
+
             <!-- Monthly Usage -->
             <div v-if="subscription.group?.monthly_limit_usd" class="space-y-2">
               <div class="flex items-center justify-between">
@@ -224,7 +308,8 @@
               v-if="
                 !subscription.group?.daily_limit_usd &&
                 !subscription.group?.weekly_limit_usd &&
-                !subscription.group?.monthly_limit_usd
+                !subscription.group?.monthly_limit_usd &&
+                !subscription.shared_five_hour
               "
               class="flex items-center justify-center rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 py-6 dark:from-emerald-900/20 dark:to-teal-900/20"
             >
@@ -253,7 +338,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import subscriptionsAPI from '@/api/subscriptions'
-import type { UserSubscription } from '@/types'
+import type { UserSubscription, SharedFiveHourWindow } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { formatDateTimeToMinute } from '@/utils/format'
@@ -386,6 +471,19 @@ function formatResetTime(windowStart: string | null, windowHours: number): strin
   const parts = getRemainingDurationParts(end)
 
   return parts ? formatDurationParts(parts) : t('userSubscriptions.windowNotActive')
+}
+
+function formatResetAt(resetAt: string | null | undefined): string {
+  if (!resetAt) return t('userSubscriptions.windowNotActive')
+  const parts = getRemainingDurationParts(new Date(resetAt))
+  return parts ? formatDurationParts(parts) : t('userSubscriptions.windowNotActive')
+}
+
+function sharedStatusLabel(snapshot?: SharedFiveHourWindow): string {
+  if (!snapshot || snapshot.stale) return t('userSubscriptions.sharedStatusStale')
+  return snapshot.available
+    ? t('userSubscriptions.sharedStatusAllowed')
+    : t('userSubscriptions.sharedStatusBlocked')
 }
 
 onMounted(() => {

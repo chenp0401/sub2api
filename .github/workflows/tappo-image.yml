@@ -1,0 +1,121 @@
+# tappo: 推送 `v*-tappo.*` tag 时构建 linux/amd64 镜像，推送到 GHCR 的 `<tag>` 与 `latest`，版本号写入镜像。
+# 手动运行可重建已有 tag（不动 latest），或只把 latest 指向某个已发布版本（latest_only，不重建，用于回退）。
+# 上游自带的 release.yml 对所有 `v*` tag 触发，需在本 fork 的 Actions 设置里保持禁用。
+name: Publish tappo image (GHCR)
+
+on:
+  push:
+    tags:
+      - 'v*-tappo.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build (e.g., v0.2.28-tappo.1)'
+        required: true
+        type: string
+      latest_only:
+        description: 'Do not rebuild; only point latest at the already published image of this tag'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  IMAGE: ghcr.io/chenp0401/sub2api
+
+jobs:
+  build:
+    name: Build & push (linux/amd64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 0 || 1 }}
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Resolve tag & version
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            if ! git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
+              echo "::error::Tag '$TAG' does not exist"
+              exit 1
+            fi
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          case "$TAG" in
+            v*-tappo.*) ;;
+            *) echo "::error::Tag '$TAG' is not a tappo release tag"; exit 1 ;;
+          esac
+          {
+            echo "TAG=${TAG}"
+            echo "VERSION=${TAG#v}"
+            echo "COMMIT=$(git rev-parse --short HEAD)"
+            echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_ENV"
+          echo "Building tag: ${TAG}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c99871dec2022cc055c062a10cc1a1310835ceb4 # v4.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point latest at existing image
+        if: ${{ inputs.latest_only }}
+        run: docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}:${TAG}"
+
+      - name: Extract metadata (labels)
+        if: ${{ !inputs.latest_only }}
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+
+      - name: Build & push
+        if: ${{ !inputs.latest_only }}
+        id: build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          # 只有推送 tag 时才移动 latest；手动重建旧 tag 不影响 latest。
+          tags: |
+            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ github.event_name == 'push' && format('{0}:latest', env.IMAGE) || '' }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # GitHub 托管机在境外，Go 模块走官方代理（Dockerfile 默认是 goproxy.cn）
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            COMMIT=${{ env.COMMIT }}
+            DATE=${{ env.BUILD_DATE }}
+            GOPROXY=https://proxy.golang.org,direct
+            GOSUMDB=sum.golang.org
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image summary
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          MOVED_LATEST: ${{ github.event_name == 'push' || inputs.latest_only }}
+        run: |
+          {
+            echo "### Image"
+            echo '```'
+            echo "${IMAGE}:${TAG}"
+            [ "$MOVED_LATEST" = "true" ] && echo "${IMAGE}:latest -> ${TAG}"
+            echo "${DIGEST}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

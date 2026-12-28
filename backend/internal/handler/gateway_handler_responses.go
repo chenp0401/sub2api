@@ -188,6 +188,16 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 
+	if err := h.tappoCheckFableWeekly(requestCtx, subscription, reqModel); err != nil {
+		reqLog.Info("gateway.responses.fable_weekly_limit_failed", zap.Error(err))
+		status, code, message, retryAfter := billingErrorDetails(err)
+		if retryAfter > 0 {
+			c.Header("Retry-After", strconv.Itoa(retryAfter))
+		}
+		h.responsesStreamingAwareError(c, status, code, message, streamStarted)
+		return
+	}
+
 	// 余额模式在途预留：防止并发请求在预检时看到同一份余额而集体透支。
 	inflightRelease, err := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, tokenInflightEstimate(reqModel, body))
 	if err != nil {
