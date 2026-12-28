@@ -87,6 +87,12 @@ type SharedFiveHourWindow struct {
 	Reset5hAt       *time.Time
 	UpdatedAt       time.Time
 	Stale           bool // updated_at 超过阈值，视为待确认
+
+	// 个人在当前官方 5h 窗口内的用量与占比（只读估算，不参与限额）。
+	PersonalUsageAvailable bool    // false 表示窗口边界缺失/已过期，无法计算
+	PersonalCostUSD        float64 // 个人本窗 actual_cost 合计
+	PersonalSharePct       float64 // 占共享窗口成本百分比（0..100）
+	PersonalOfficialPct    float64 // 按整槽官方利用率折算的个人官方额度占比（0..100）
 }
 
 // IsStaleAt reports whether the shared snapshot is older than maxAge at now.

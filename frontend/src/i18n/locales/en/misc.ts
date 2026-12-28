@@ -145,6 +145,8 @@ export default {
     sharedStatusAllowed: 'Available',
     sharedStatusBlocked: 'Rate limited upstream',
     sharedStatusStale: 'Status pending',
+    personalFiveHour: 'Your usage (this window)',
+    personalShare: '{share}% of shared window · ~{official}% of official quota',
   },
 
   // Onboarding Tour

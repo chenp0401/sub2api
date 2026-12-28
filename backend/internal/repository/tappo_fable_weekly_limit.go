@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
@@ -63,6 +64,57 @@ func (r *userSubscriptionRepository) TappoGetFableWeeklyLimit(ctx context.Contex
 
 // tappoSharedWindowStaleAfter 超过该时间未更新则前端展示为“状态待确认”。
 const tappoSharedWindowStaleAfter = 2 * time.Minute
+
+
+// tappoFillPersonalFiveHourUsage 计算当前用户在当前官方 5h 窗口内的用量与占比。
+// 窗口边界取共享快照的 reset_5h - 5h；reset 缺失/已过期/窗口成本为 0 时标记不可用，
+// 不影响共享 5h 快照展示。占比是基于 usage_logs.actual_cost 的只读估算，不参与限额。
+func tappoFillPersonalFiveHourUsage(ctx context.Context, client *dbent.Client, subscriptionID int64, snap *service.SharedFiveHourWindow, now time.Time) {
+	if snap == nil || snap.Reset5hAt == nil || !snap.Reset5hAt.After(now) || snap.WindowCost5hUSD <= 0 {
+		return
+	}
+	windowStart := snap.Reset5hAt.Add(-5 * time.Hour)
+	rows, err := client.QueryContext(ctx, `
+		SELECT COALESCE(SUM(actual_cost), 0)
+		FROM usage_logs
+		WHERE subscription_id = $1
+			AND created_at >= $2
+			AND created_at <= NOW()
+	`, subscriptionID, windowStart.UTC())
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return
+	}
+	var personalCost sql.NullFloat64
+	if err := rows.Scan(&personalCost); err != nil {
+		return
+	}
+	cost := personalCost.Float64
+	if cost < 0 {
+		cost = 0
+	}
+	share := cost / snap.WindowCost5hUSD * 100
+	if share < 0 {
+		share = 0
+	}
+	if share > 100 {
+		share = 100
+	}
+	official := snap.Utilization5h * 100 * (share / 100)
+	if official < 0 {
+		official = 0
+	}
+	if official > 100 {
+		official = 100
+	}
+	snap.PersonalUsageAvailable = true
+	snap.PersonalCostUSD = cost
+	snap.PersonalSharePct = share
+	snap.PersonalOfficialPct = official
+}
 
 // TappoFillUserSubscriptionExtras 批量为订阅列表/进度补齐展示字段：
 //   - user_subscriptions.weekly_fable_usage_usd
@@ -213,6 +265,7 @@ func (r *userSubscriptionRepository) TappoFillUserSubscriptionExtras(ctx context
 				UpdatedAt:       sr.updatedAt,
 			}
 			snap.Stale = snap.IsStaleAt(now, tappoSharedWindowStaleAfter)
+			tappoFillPersonalFiveHourUsage(ctx, client, sub.ID, snap, now)
 			sub.SharedFiveHour = snap
 		}
 	}

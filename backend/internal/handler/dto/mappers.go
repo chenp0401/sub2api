@@ -958,6 +958,11 @@ func SharedFiveHourWindowFromService(w *service.SharedFiveHourWindow) *SharedFiv
 		Reset5hAt:       w.Reset5hAt,
 		UpdatedAt:       w.UpdatedAt,
 		Stale:           w.Stale,
+
+		PersonalUsageAvailable: w.PersonalUsageAvailable,
+		PersonalCostUSD:        w.PersonalCostUSD,
+		PersonalSharePct:       w.PersonalSharePct,
+		PersonalOfficialPct:    w.PersonalOfficialPct,
 	}
 }
 

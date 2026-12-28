@@ -142,6 +142,8 @@ export default {
     sharedStatusAllowed: '可调用',
     sharedStatusBlocked: '上游已限流',
     sharedStatusStale: '状态待确认',
+    personalFiveHour: '个人已用（本窗）',
+    personalShare: '占共享窗口 {share}% · 约占官方额度 {official}%',
   },
 
   // Onboarding Tour

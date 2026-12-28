@@ -2240,6 +2240,10 @@ export interface SharedFiveHourWindow {
   reset_at?: string | null
   updated_at: string
   stale: boolean
+  personal_usage_available: boolean
+  personal_cost_usd: number
+  personal_share_pct: number
+  personal_official_pct: number
 }
 
 export interface UsageWindowProgress {

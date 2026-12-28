@@ -130,6 +130,23 @@
                   {{ sharedStatusLabel(subscription.shared_five_hour) }}
                 </span>
               </div>
+              <div
+                v-if="subscription.shared_five_hour.personal_usage_available"
+                data-personal-five-hour
+                class="flex items-center justify-between border-t border-gray-200/60 pt-2 text-xs text-gray-600 dark:border-dark-600 dark:text-gray-300"
+              >
+                <span>
+                  {{ t('userSubscriptions.personalFiveHour') }}: ${{ subscription.shared_five_hour.personal_cost_usd.toFixed(2) }}
+                </span>
+                <span>
+                  {{
+                    t('userSubscriptions.personalShare', {
+                      share: formatPct(subscription.shared_five_hour.personal_share_pct),
+                      official: formatSmallPct(subscription.shared_five_hour.personal_official_pct)
+                    })
+                  }}
+                </span>
+              </div>
               <p v-if="subscription.shared_five_hour.reset_at" class="text-xs text-gray-500 dark:text-dark-400">
                 {{
                   t('userSubscriptions.resetIn', {
@@ -477,6 +494,16 @@ function formatResetAt(resetAt: string | null | undefined): string {
   if (!resetAt) return t('userSubscriptions.windowNotActive')
   const parts = getRemainingDurationParts(new Date(resetAt))
   return parts ? formatDurationParts(parts) : t('userSubscriptions.windowNotActive')
+}
+
+function formatPct(value: number | null | undefined): string {
+  return (value || 0).toFixed(1)
+}
+
+function formatSmallPct(value: number | null | undefined): string {
+  const v = value || 0
+  if (v > 0 && v < 0.1) return '<0.1'
+  return v.toFixed(1)
 }
 
 function sharedStatusLabel(snapshot?: SharedFiveHourWindow): string {

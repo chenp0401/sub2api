@@ -776,6 +776,12 @@ type SharedFiveHourWindow struct {
 	Reset5hAt       *time.Time `json:"reset_at,omitempty"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	Stale           bool       `json:"stale"`
+
+	// tappo: 当前登录用户在本官方 5h 窗口内的用量与占比估算（只读）
+	PersonalUsageAvailable bool    `json:"personal_usage_available"`
+	PersonalCostUSD        float64 `json:"personal_cost_usd"`
+	PersonalSharePct       float64 `json:"personal_share_pct"`
+	PersonalOfficialPct    float64 `json:"personal_official_pct"`
 }
 
 type UserSubscription struct {
