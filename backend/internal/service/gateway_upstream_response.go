@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/tidwall/gjson"
@@ -859,6 +860,22 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	if keepaliveTimer != nil {
 		keepaliveCh = keepaliveTimer.C
 	}
+
+	// TAPPO: hard-abort the client connection when the upstream stops sending
+	// real stream data. Keepalive frames (ping / SSE comments / empty noop
+	// deltas) do not count; they keep flowing while the upstream is quiet.
+	streamIdleAbort := tappoStreamIdleAbortInterval()
+	var idleAbortTicker *time.Ticker
+	if streamIdleAbort > 0 {
+		idleAbortTicker = time.NewTicker(tappoStreamIdleAbortTickInterval)
+		defer idleAbortTicker.Stop()
+	}
+	var idleAbortCh <-chan time.Time
+	if idleAbortTicker != nil {
+		idleAbortCh = idleAbortTicker.C
+	}
+	lastContentAt := time.Now()
+
 	lastDataAt := time.Now()
 	resetKeepaliveTimer := func() {
 		if keepaliveTimer == nil {
@@ -1246,6 +1263,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 						mergeSSEUsagePatch(usage, usagePatch)
 					}
 				}
+				if data != "" && !tappoStreamDataIsKeepalive(data) {
+					lastContentAt = time.Now()
+				}
 
 				if toolNameRestorer == nil {
 					for _, block := range outputBlocks {
@@ -1305,6 +1325,22 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			flushCarry()
 			sendErrorEvent("stream_timeout", fmt.Sprintf("upstream stream idle for %s", streamInterval))
 			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("stream data interval timeout")
+
+		case <-idleAbortCh:
+			if clientDisconnected {
+				continue
+			}
+			idleFor := time.Since(lastContentAt)
+			if idleFor < streamIdleAbort {
+				continue
+			}
+			reqID, _ := ctx.Value(ctxkey.RequestID).(string)
+			aborted := tappoAbortDownstreamConnection(c, w)
+			logger.LegacyPrintf("service.gateway",
+				"TAPPO stream idle abort: no real upstream data for %s (threshold=%s account=%d model=%s conn_closed=%v request_id=%s)",
+				idleFor.Truncate(time.Second), streamIdleAbort, account.ID, originalModel, aborted, reqID)
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs},
+				fmt.Errorf("tappo stream idle abort: no upstream data for %s", streamIdleAbort.Truncate(time.Second))
 
 		case <-keepaliveCh:
 			if clientDisconnected {
